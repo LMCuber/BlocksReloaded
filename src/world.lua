@@ -13,6 +13,8 @@ local ffi = require("ffi")
 
 -- constants
 local VIEW_PADDING = MAX_LIGHT + 1
+local LIGHT_W = math.ceil(WIDTH / BS) + 2 * VIEW_PADDING + 2
+local LIGHT_H = math.ceil(HEIGHT / BS) + 2 * VIEW_PADDING + 2
 
 -- WORLD CLASS
 local World = {}
@@ -37,6 +39,7 @@ function World:new()
     obj.lighting = false
     obj.light_frames = 1
     obj.light_frame = obj.light_frames + 1  -- starts at 10 + 1 = 11 so that the first iteration 100% updates light
+    obj.light_dirty = true
 
     obj.batch = love.graphics.newSpriteBatch(blocks.sprs, 1000)
     obj.bg_batch = love.graphics.newSpriteBatch(blocks.sprs, 1000)
@@ -268,6 +271,8 @@ function World:set(cx, cy, rx, ry, name, safe, is_bg)
     end
 
     target[cx][cy][rx][ry] = blocks.id[name]
+    
+    self.light_dirty = true
 end
 
 function World:modify_chunk(cx, cy)
@@ -384,48 +389,48 @@ function World:modify_chunk(cx, cy)
                 end
 
                 -- entities
-                if chance(1 / 20) then
-                    for i = 1, 1 do
-                        engine.ecs.create_entity(
-                            cx, cy,
-                            comp.Transform:new(
-                                Vec2:new(abs_x * BS, (abs_y - 7 - i) * BS),
-                                Vec2:new(0, 0),
-                                0.2
-                            ),
-                            comp.Sprite:from_path("res/images/statics/portal/idle.png"),
-                            comp.Hitbox:dynamic()
-                        )
-                    end
-                end
+                -- if chance(1 / 20) then
+                --     for i = 1, 1 do
+                --         engine.ecs.create_entity(
+                --             cx, cy,
+                --             comp.Transform:new(
+                --                 Vec2:new(abs_x * BS, (abs_y - 7 - i) * BS),
+                --                 Vec2:new(0, 0),
+                --                 0.2
+                --             ),
+                --             comp.Sprite:from_path("res/images/statics/portal/idle.png"),
+                --             comp.Hitbox:dynamic()
+                --         )
+                --     end
+                -- end
 
-                if chance(1 / 1000000) then
-                    for _ = 1, 5 do
-                        engine.ecs.create_entity(
-                            cx, cy,
-                            comp.Transform:new(
-                                Vec2:new(abs_x * BS, (abs_y - 7) * BS),
-                                Vec2:new(100),
-                                1
-                            ),
-                            comp.Sprite:from_path("res/images/mobs/chicken/walk.png"),
-                            comp.Hitbox:dynamic()
-                        )
-                    end
-                end
+                -- if chance(1 / 1) then
+                --     for _ = 1, 20 do
+                --         engine.ecs.create_entity(
+                --             cx, cy,
+                --             comp.Transform:new(
+                --                 Vec2:new(abs_x * BS, (abs_y - 7) * BS),
+                --                 Vec2:new(100),
+                --                 1
+                --             ),
+                --             comp.Sprite:from_path("res/images/mobs/chicken/walk.png"),
+                --             comp.Hitbox:dynamic()
+                --         )
+                --     end
+                -- end
 
-                if chance(1 / 1000) then
-                    engine.ecs.create_entity(
-                        cx, cy,
-                        comp.Transform:new(
-                            Vec2:new(abs_x * BS, (abs_y - 3) * BS),
-                            Vec2:new(0, 0),
-                            0
-                        ),
-                        comp.Sprite:from_path("res/images/mobs/bee/walk.png"),
-                        comp.Hitbox:dynamic()
-                    )
-                end
+                -- if chance(1 / 1000) then
+                --     engine.ecs.create_entity(
+                --         cx, cy,
+                --         comp.Transform:new(
+                --             Vec2:new(abs_x * BS, (abs_y - 3) * BS),
+                --             Vec2:new(0, 0),
+                --             0
+                --         ),
+                --         comp.Sprite:from_path("res/images/mobs/bee/walk.png"),
+                --         comp.Hitbox:dynamic()
+                --     )
+                -- end
 
                 if chance(1 / 10) then
                     -- self:set(cx, cy, x, y - 3, "dynamite")
@@ -509,6 +514,7 @@ end
 
 function World:place(cx, cy, rx, ry, name)
     self.data[cx][cy][rx][ry] = blocks.id[name]
+    self.light_dirty = true
 end
 
 function World:break_(cx, cy, block_x, block_y)
@@ -517,14 +523,16 @@ function World:break_(cx, cy, block_x, block_y)
         return
     end
     self.data[cx][cy][block_x][block_y] = blocks.id["air"]
+    self.light_dirty = true
 end
 
 function World:update(dt, scroll)
     self:get_processed_chunks(scroll)
-    if config.cb.lighting then
+    if config.cb.lighting and self.light_dirty then
         bench:start("lighting", Color.YELLOW)
         self:propagate_lighting(scroll)
         bench:finish("lighting")
+        self.light_dirty = false
     else
         _G.debug_info["light steps"] = "off"
         _G.debug_info["light N"] = "-"
@@ -570,19 +578,14 @@ function World:propagate_lighting(scroll)
 
     -- bounds for light propagation
     local min_x = math.floor(scroll.x / BS) - VIEW_PADDING
-    local max_x = math.floor((scroll.x + WIDTH) / BS) + VIEW_PADDING
     local min_y = math.floor(scroll.y / BS) - VIEW_PADDING
-    local max_y = math.floor((scroll.y + HEIGHT) / BS) + VIEW_PADDING
+    local map_w, map_h = LIGHT_W, LIGHT_H
+    local max_x = min_x + map_w - 1
+    local max_y = min_y + map_h - 1
 
     -- light propagation variables
     local map_w = max_x - min_x + 1
     local map_h = max_y - min_y + 1
-    self.lightmap_w = map_w
-    self.lightmap_h = map_h
-    self.lightmap_min_x = min_x
-    self.lightmap_min_y = min_y
-    self.lightmap1d = self.lightmap1d or {}  -- seems to speed up but I don't know why. I assume because some lighting can remain the same as last?
-    local lightmap = self.lightmap1d
     local light_data = blocks.light_data
     local head, tail = 1, 0
 
@@ -593,6 +596,13 @@ function World:propagate_lighting(scroll)
         self.light_tex = love.graphics.newImage(self.light_data)
         self.light_tex:setFilter("linear", "linear")
     end
+
+    self.lightmap_w = map_w
+    self.lightmap_h = map_h
+    self.lightmap_min_x = min_x
+    self.lightmap_min_y = min_y
+    self.lightmap1d = self.lightmap1d or {}  -- seems to speed up but I don't know why. I assume because some lighting can remain the same as last?
+    local lightmap = self.lightmap1d
 
     -- INITIALIZE INITIAL LIGHTMAP FROM KNOWN LIGHT SOURCES
     -- hoisting methods because lua is garbage
@@ -704,7 +714,8 @@ function World:propagate_lighting(scroll)
     local ptr = ffi.cast(uint8_ptr_t, self.light_data:getFFIPointer())
     local inv_max = 255 / MAX_LIGHT  -- since val = light / MAX_LIGHT * 255 => val = light * (1 / MAX_LIGHT) * 255 => val = light * (255 / MAX_LIGHT)
     local p = 0
-    for i = 1, #lightmap do
+    local total_size = map_w * map_h
+    for i = 1, total_size do
         local val = lightmap[i] * inv_max
 
         -- put the value inside the buffer

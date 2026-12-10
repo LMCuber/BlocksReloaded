@@ -109,12 +109,16 @@ end
 -------------------------------------------------
 
 function systems.process_misc_update_systems(chunks)
+    do return end
+
     for _, system in pairs(systems._misc_update) do
         system.process(chunks)
     end
 end
 
 function systems.process_misc_draw_systems(chunks)
+    do return end
+
     for _, system in pairs(systems._misc_draw) do
         system.process(chunks)
     end
@@ -123,6 +127,8 @@ end
 -------------------------------------------------
 
 function systems._misc_update.timer.process(chunks)
+    do return end
+
     for _, entry in ipairs(ecs.get_components(chunks, comp.Timer)) do
         local ent_id, cx, cy, tim = commons.unpack(entry)
 
@@ -167,26 +173,29 @@ function systems.render.process(chunks)
     local num_rendered = 0
     local num_updated = 0
 
-    for _, entry in ipairs(ecs.get_components(chunks, comp.Transform, comp.Sprite)) do
-        local ent_id, cx, cy, tr, sprite = commons.unpack(entry)
+    for e_id = 1, ecs.counts["Sprite"] do
+        local tr = ecs.comps["Transform"][e_id]
+        local spr = ecs.comps["Sprite"][e_id]
+
+        if not tr or not spr then goto continue end
 
         local has_anim = false
         local img_w, img_h, anim_data, quad
 
-        if sprite.has_anim then
-            anim_data = animlib.get(sprite.anim_skin, sprite.anim_mode)
+        if spr.has_anim then
+            anim_data = animlib.get(spr.anim_skin, spr.anim_mode)
             -- animate the sprite
-            sprite.anim = sprite.anim + anim_data.speed * _G.dt
-            if sprite.anim > anim_data.frames + 1 then
-                sprite.anim = 1
+            spr.anim = spr.anim + anim_data.speed * _G.dt
+            if spr.anim > anim_data.frames + 1 then
+                spr.anim = 1
             end
-            quad = anim_data.quads[math.floor(sprite.anim)]
+            quad = anim_data.quads[math.floor(spr.anim)]
             _, _, img_w, img_h = quad:getViewport()
             img_w = img_w * S
             img_h = img_h * S
             has_anim = true
         else
-            img_w, img_h = sprite.img:getDimensions()
+            img_w, img_h = spr.img:getDimensions()
             -- don't forget to multiply pixel sizes by the scale factor!!
             img_w, img_h = img_w * S, img_h * S
         end
@@ -195,7 +204,8 @@ function systems.render.process(chunks)
         love.graphics.setColor(Color.ORANGE)
 
         -- rendering location
-        local hitbox = ecs.try_component(ent_id, comp.Hitbox)
+        -- local hitbox = ecs.try_component(ent_id, comp.Hitbox)
+        local hitbox = ecs.comps["Hitbox"][e_id]
         if hitbox then
             -- important check. we can't rely on race conditions between system updates
             if hitbox.is_dynamic then
@@ -230,7 +240,7 @@ function systems.render.process(chunks)
             else
                 -- no animation; render simple image
                 love.graphics.draw(
-                    sprite.img,
+                    spr.img,
                     draw_x + (tr.direc == -1 and img_w or 0),
                     draw_y, 0,
                     (tr.direc == -1 and -1 or 1) * S,
@@ -252,18 +262,21 @@ function systems.render.process(chunks)
                 love.graphics.print(img_w .. "x" .. img_h, tr.pos.x, tr.pos.y - 40)
 
                 -- chunk
-                love.graphics.setFont(fonts.orbitron[12])
-                love.graphics.setColor(Color.CYAN)
-                love.graphics.print(cx .. ", " .. cy, tr.pos.x, tr.pos.y - 60)
+                -- love.graphics.setFont(fonts.orbitron[12])
+                -- love.graphics.setColor(Color.CYAN)
+                -- love.graphics.print(cx .. ", " .. cy, tr.pos.x, tr.pos.y - 60)
 
                 -- other debug information
-                local ctrl = ecs.try_component(ent_id, comp.Controllable)
-                if ctrl then
-                    if ctrl.grounded then
-                        love.graphics.setColor(Color.ORANGE)
-                    end
-                end
+                -- local ctrl = ecs.try_component(ent_id, comp.Controllable)
+                -- if ctrl then
+                --     if ctrl.grounded then
+                --         love.graphics.setColor(Color.ORANGE)
+                --     end
+                -- end
+                love.graphics.setColor(Color.WHITE)
             end
+        else 
+           error("Transform + Render also needs Hitbox") 
         end
 
         num_rendered = num_rendered + 1
@@ -278,6 +291,7 @@ function systems.render.process(chunks)
 end
 
 function systems.physics.process(chunks, world)
+    do return end
     local debug_rects = {}
 
     for _, entry in ipairs(ecs.get_components(chunks, comp.Transform, comp.Sprite, comp.Hitbox)) do
@@ -285,8 +299,8 @@ function systems.physics.process(chunks, world)
 
         -- initialize dynamic hitbox
         if hitbox.is_dynamic then
-            local anim_data = animlib.get(sprite.anim_skin, sprite.anim_mode)
-            local _, _, w, h = anim_data.quads[math.floor(sprite.anim)]:getViewport()
+            local anim_data = animlib.get(spr.anim_skin, spr.anim_mode)
+            local _, _, w, h = anim_data.quads[math.floor(spr.anim)]:getViewport()
             hitbox.w, hitbox.h = w * S, h * S
             hitbox.is_dynamic = false
         end
@@ -357,8 +371,11 @@ function systems.physics.process(chunks, world)
 end
 
 function systems.camera.process(chunks)
-    for _, entry in ipairs(ecs.get_components(chunks, comp.CameraAnchor, comp.Transform)) do
-        local _, _, _, cam, tr = commons.unpack(entry)
+    for e_id = 1, ecs.counts["CameraAnchor"] do
+        local cam = ecs.comps["CameraAnchor"][e_id]
+        local tr = ecs.comps["Transform"][e_id]
+
+        if not cam or not tr then goto continue end
 
         sg.fake_scroll.x = sg.fake_scroll.x + (tr.pos.x - sg.fake_scroll.x - WIDTH / 2 + 15) * cam.speed * dt
         sg.fake_scroll.y = sg.fake_scroll.y + (tr.pos.y - sg.fake_scroll.y - HEIGHT / 2 + 15) * cam.speed * dt
@@ -366,12 +383,17 @@ function systems.camera.process(chunks)
         sg.scroll.x = math.floor(sg.fake_scroll.x)
         sg.scroll.y = math.floor(sg.fake_scroll.y)
         love.graphics.translate(-sg.scroll.x, -sg.scroll.y)
+
+        ::continue::
     end
 end
 
 function systems.controllable.process(chunks, world)
-    for _, entry in ipairs(ecs.get_components(chunks, comp.Controllable, comp.Sprite, comp.Transform)) do
-        local ent_id, _, _, ctrl, sprite, tr = commons.unpack(entry)
+    for e_id = 1, ecs.counts["Controllable"] do
+        local ctrl = ecs.comps["Controllable"][e_id]
+        local tr = ecs.comps["Transform"][e_id]
+
+        if not ctrl or not tr then goto continue end
 
         -- flags
         local jump = false
@@ -380,7 +402,7 @@ function systems.controllable.process(chunks, world)
         local prev_grounded = ctrl.grounded
         ctrl.grounded = false
 
-        local hitbox = ecs.try_component(ent_id, comp.Hitbox)
+        local hitbox = ecs.comps["Hitbox"][e_id]
         if hitbox then
             local probe_ty = math.floor((tr.pos.y + hitbox.h + 1) / BS)
             for ptx = math.floor(tr.pos.x / BS), math.floor((tr.pos.x + hitbox.w - 1) / BS) do
@@ -406,11 +428,11 @@ function systems.controllable.process(chunks, world)
         -- controlling movement with keyboard
         if sg.keys["a"].down or sg.keys["d"].down or joystick.axis_any("HOR") then
             if ctrl.grounded then
-                sprite.anim_mode = "run"
+                spr.anim_mode = "run"
             end
         else
             if ctrl.grounded then
-                sprite.anim_mode = "idle"
+                spr.anim_mode = "idle"
             end
             tr.vel.x = 0
         end
@@ -445,12 +467,16 @@ function systems.controllable.process(chunks, world)
         -- resolve the flags
         if jump then
             tr.vel.y = -850
-            sprite.anim_mode = "jump"
+            spr.anim_mode = "jump"
         end
+
+        ::continue::
     end
 end
 
 function systems.inventory_ui.process(chunks)
+    do return end
+
     local inv_batch = love.graphics.newSpriteBatch(blocks.sprs, 64)
     local anchor_x = 600
     local anchor_y = 50
@@ -496,6 +522,8 @@ function systems.inventory_ui.process(chunks)
 end
 
 function systems.editing.process(chunks, world)
+    do return end
+
     local Intent = comp.Intent
 
     -- controllable + inventory *semantically* means that the entity can edit (might be subject to change)
@@ -653,6 +681,8 @@ function systems.singletons.process(dead_zone)
 end
 
 function systems.late_rects.process()
+    do return end
+
     -- draw all the late rects to the screen
     if config.cb.hitboxes then
         for _, rect in ipairs(sg.late_rects) do
@@ -668,6 +698,8 @@ function systems.late_rects.process()
 end
 
 function systems._misc_update.relocate.process(chunks)
+    do return end
+
     for _, entry in ipairs(ecs.get_components(chunks, comp.Transform)) do
         local ent_id, cx, cy, tr = commons.unpack(entry)
 

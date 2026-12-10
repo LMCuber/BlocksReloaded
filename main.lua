@@ -21,20 +21,31 @@ local sg = systems._singletons
 local state = engine.state
 
 ---------------------------------------------------------------------
-
-engine.ecs.create_entity(
-    0, 0,
+local e = engine.ecs.create()
+engine.ecs.add(e,
     comp.Transform:new(
-        Vec2:new(400, 400),
-        Vec2:new(0, 0),
-        1.2
-    ),
-    comp.Sprite:from_path("res/images/player_animations/dexter/run.png"),
-    comp.Hitbox:new(52, 80),  -- static hitbox
-    comp.CameraAnchor:new(6),  -- camera follows its position
-    comp.Controllable:new(),  -- can move using keyboard,
-    comp.Inventory:new({"torch", "supertorch", "anvil"}, {10, 10, 3}, true)  -- inventory to place blocks
+    Vec2:new(400, 400),
+    Vec2:new(0, 0),
+    1.2)
 )
+engine.ecs.add(e, comp.Sprite:from_path("res/images/player_animations/dexter/run.png"))
+engine.ecs.add(e, comp.Hitbox:new(52, 80))
+engine.ecs.add(e, comp.CameraAnchor:new(6))
+engine.ecs.add(e, comp.Controllable:new())
+
+-- engine.ecs.create_entity(
+--     0, 0,
+--     comp.Transform:new(
+--         Vec2:new(400, 400),
+--         Vec2:new(0, 0),
+--         1.2
+--     ),
+--     comp.Sprite:from_path("res/images/player_animations/dexter/run.png"),
+--     comp.Hitbox:new(52, 80),  -- static hitbox
+--     comp.CameraAnchor:new(6),  -- camera follows its position
+--     comp.Controllable:new(),  -- can move using keyboard,
+--     comp.Inventory:new({"torch", "supertorch", "anvil"}, {10, 10, 3}, true)  -- inventory to place blocks
+-- )
 
 local processed_chunks = {}
 local current_menu = nil

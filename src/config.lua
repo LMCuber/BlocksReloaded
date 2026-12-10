@@ -11,7 +11,7 @@ local config = {
         chiaroscuro = true,
     },
     cm = {  -- CoMboboxes
-        palette_index = 1,
+        palette_index = 2,
     },
 }
 

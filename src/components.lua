@@ -1,4 +1,6 @@
 local Vec2 = require("src.libs.vec2")
+local engine = require("src.libs.engine")
+local ecs = engine.ecs
 
 local comp = {}
 
@@ -151,6 +153,12 @@ function comp.Timer:new(duration)
     }, self)
 end
 
+----------------------------------------------------
+for _, comp_type in pairs(comp) do
+    if comp_type._name then
+        ecs.bind_comp(comp_type._name)
+    end
+end
 ----------------------------------------------------
 
 return comp
