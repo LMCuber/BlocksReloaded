@@ -32,7 +32,6 @@ function World:new()
     obj.player = nil
 
     obj.data = {}
-    obj.bg_data = {}
     obj.lightmap = {}
     obj.light_surf = nil
     -- obj.lighting = true
@@ -56,14 +55,6 @@ function World:new()
     love.math.setRandomSeed(obj.x_seed)
 
     return obj
-end
-
-function World:check_timbre(key, block_x, block_y)
-    return self.data
-    and self.data[key]
-    and self.data[key][block_x]
-    and self.data[key][block_x][block_y]
-    ~= nil
 end
 
 function World:load_structures()
@@ -121,24 +112,17 @@ end
 
 function World:generate_chunk(cx, cy)
     -- initialize chunks
-    local chunk = {}
-    local bg_chunk = {}
+    local chunk = {n = {}, bg = {}, ents = {}}
     if not self.data[cx] then
         self.data[cx] = {[cy] = chunk}
-        self.bg_data[cx] = {[cy] = bg_chunk}
     elseif not self.data[cx][cy] then
         self.data[cx][cy] = chunk
-        self.bg_data[cx][cy] = bg_chunk
     end
 
     -- get the biome from noise
     local biome = biomes.Forest
 
     for rx = 1, CW do
-        -- initialize empty column
-        chunk[rx] = {}
-        bg_chunk[rx] = {}
-
         -- get terrain height for this column from noise
         local block_x = cx * CW + (rx - 1)
         local ground_height = math.floor(32 + (self:octave_noise({
@@ -190,11 +174,12 @@ function World:generate_chunk(cx, cy)
             end
 
             -- finalize the data
+            local bk = self:block_key(rx, ry)
             if name ~= nil then
-                self.data[cx][cy][rx][ry] = blocks.id[name]
+                self.data[cx][cy].n[bk] = blocks.id[name]
             end
             if bg_name ~= nil then
-                self.bg_data[cx][cy][rx][ry] = blocks.id[bg_name]
+                self.data[cx][cy].bg[bk] = blocks.id[bg_name]
             end
         end
     end
@@ -218,31 +203,17 @@ end
 function World:get(cx, cy, rx, ry)
     local column = self.data[cx]
     local chunk = column and column[cy]
-    if not chunk then
-        return nil
-    end
-    local rel_column = chunk[rx]
-    return rel_column and rel_column[ry] or nil
+    return chunk and chunk.bg[self:block_key(rx, ry)]
 end
 
 function World:get_bg(cx, cy, rx, ry)
-    local column = self.bg_data[cx]
+    local column = self.data[cx]
     local chunk = column and column[cy]
-    if not chunk then
-        return nil
-    end
-    local rel_column = chunk[rx]
-    return rel_column and rel_column[ry] or nil
+    return chunk and chunk.n[self:block_key(rx, ry)]
 end
 
 function World:getc(cx, cy)
-    local col = self.data[cx]
-    return col and col[cy] or nil
-end
-
-function World:getc_bg(cx, cy)
-    local col = self.bg_data[cx]
-    return col and col[cy] or nil
+    return self.data[cx] and self.data[cx][cy]
 end
 
 function World:set(cx, cy, rx, ry, name, safe, is_bg)
@@ -263,14 +234,16 @@ function World:set(cx, cy, rx, ry, name, safe, is_bg)
         ry = ((ry - 1) % CH) + 1
     end
 
-    local target = is_bg and self.bg_data or self.data
-
-    if not target[cx] or not target[cx][cy] then
+    if not self.data[cx] or not self.data[cx][cy] then
         if safe then return end  -- don't potentially cause an infinite loop; just exit early 
         self:generate_chunk(cx, cy)
     end
 
-    target[cx][cy][rx][ry] = blocks.id[name]
+    if is_bg then
+        self.data[cx][cy].bg[self:block_key(rx, ry)] = blocks.id[name]
+    else
+        self.data[cx][cy].n[self:block_key(rx, ry)] = blocks.id[name]
+    end
     
     self.light_dirty = true
 end
@@ -287,7 +260,8 @@ function World:modify_chunk(cx, cy)
 
     for x = 1, CW do
         for y = 1, CH do
-            local name = blocks.name[chunk[x][y]]
+            local bk = self:block_key(x, y)
+            local name = blocks.name[bk]
             local abs_x = cx * CW + x
             local abs_y = cy * CH + y
 
@@ -463,38 +437,44 @@ function World:modify_chunk(cx, cy)
     return chunk
 end
 
+function World:block_key(rx, ry)
+    return (ry - 1) * CW + rx
+end
+
 function World:abs_pos_to_chunk(block_x, block_y)
     local cx = math.floor(block_x / CW)
     local cy = math.floor(block_y / CH)
     return Vec2:new(cx, cy)
 end
 
-function World:abs_pos_to_tile(block_x, block_y, dont_create_if_empabs_y)
+function World:abs_pos_to_tile(block_x, block_y, dont_create_if_empty)
     local cx = math.floor(block_x / CW)
     local cy = math.floor(block_y / CH)
     local chunk = self:getc(cx, cy)
-    if not chunk and not dont_create_if_empabs_y then
+    if not chunk and not dont_create_if_empty then
         chunk = self:generate_chunk(cx, cy)
     end
     local rx = (block_x % CW) + 1
     local ry = (block_y % CH) + 1
+    local bk = self:block_key(rx, ry)
     if chunk ~= nil then
-        return (chunk[rx] and chunk[rx][ry]) or nil
+        return chunk.n[bk] or nil
     end
     return nil
 end
 
-function World:abs_pos_to_bg_tile(block_x, block_y, dont_create_if_empabs_y)
+function World:abs_pos_to_bg_tile(block_x, block_y, dont_create_if_empty)
     local cx = math.floor(block_x / CW)
     local cy = math.floor(block_y / CH)
     local chunk = self:getc_bg(cx, cy)
-    if not chunk and not dont_create_if_empabs_y then
+    if not chunk and not dont_create_if_empty then
         chunk = self:generate_chunk(cx, cy)
     end
     local rx = (block_x % CW) + 1
     local ry = (block_y % CH) + 1
+    local bk = self:block_key(rx, ry)
     if chunk ~= nil then
-        return (chunk[rx] and chunk[rx][ry]) or nil
+        return chunk.bg[bk] or nil
     end
     return nil
 end
@@ -526,8 +506,19 @@ function World:break_(cx, cy, block_x, block_y)
     self.light_dirty = true
 end
 
+function World:attach_entity(ent_id, x, y)
+    ci = self:abs_pos_to_chunk(x / BS, y / BS)
+    print("INSIDE", ci)
+    if not self.data[ci.x] then self.data[ci.x] = {} end
+    -- must make sure it also sets n and bg to empty so they can assume if chunk exists
+    -- those attributes exist as well (even though they evaluate to nil)
+    if not self.data[ci.x][ci.y] then self.data[ci.x][ci.y] = {n = {}, bg = {}, ents = {}} end
+    table.insert(self.data[ci.x][ci.y].ents, ent_id)
+end
+
 function World:update(dt, scroll)
-    self:get_processed_chunks(scroll)
+    self:set_processed_chunks(scroll)
+    self.light_dirty = true
     if config.cb.lighting and self.light_dirty then
         bench:start("lighting", Color.YELLOW)
         self:propagate_lighting(scroll)
@@ -537,10 +528,9 @@ function World:update(dt, scroll)
         _G.debug_info["light steps"] = "off"
         _G.debug_info["light N"] = "-"
     end
-    return self.processed_chunks
 end
 
-function World:get_processed_chunks(scroll)  -- side effect: updates self.processed_chunks
+function World:set_processed_chunks(scroll)
     self.processed_chunks = {}
 
     -- determine bounds
@@ -557,7 +547,10 @@ function World:get_processed_chunks(scroll)  -- side effect: updates self.proces
     local safeabs_y = 1
     for y = chunk_topleft.y - safeabs_y, chunk_bottomright.y + safeabs_y do
         for x = chunk_topleft.x - safeabs_y, chunk_bottomright.x + safeabs_y do
-            table.insert(self.processed_chunks, {x, y})
+            table.insert(self.processed_chunks, Vec2:new(x, y))
+            if not self.data[x] or not self.data[x][y] then
+                self:generate_chunk(x, y)
+            end
         end
     end
 end
@@ -605,10 +598,9 @@ function World:propagate_lighting(scroll)
     local lightmap = self.lightmap1d
 
     -- INITIALIZE INITIAL LIGHTMAP FROM KNOWN LIGHT SOURCES
-    -- hoisting methods because lua is garbage
+    -- hoisting methods because lua is garbage (sorry no hate)
     local block_name = blocks.name
     local data = self.data
-    local bg_data = self.bg_data
 
     -- initialize initial cx and cy values by flooring, derive the rest by
     -- incrementing iteratively
@@ -619,8 +611,8 @@ function World:propagate_lighting(scroll)
 
     local cx = cx0
     local rx = rx0
+    
     local col = data[cx]
-    local bg_col = bg_data[cx]
 
     -- iterate over columns, then within columns!
     for tx = min_x, max_x do
@@ -629,16 +621,12 @@ function World:propagate_lighting(scroll)
         local ry = ry0
 
         local chunk = col and col[cy]
-        local bg_chunk = bg_col and bg_col[cy]
 
         local idx = (tx - min_x) + 1
 
         for ty = min_y, max_y do
-            -- rcol is a single column within a chunk (a subtable)
-            local rcol = chunk and chunk[rx]
-            local tile = rcol and rcol[ry]
-            local bg_rcol = bg_chunk and bg_chunk[rx]
-            local bg_tile = bg_rcol and bg_rcol[ry]
+            local bk = self:block_key(rx, ry)
+            local tile = chunk and chunk.n[bk]
 
             local name = block_name[tile]
             local bg_name = block_name[bg_tile]
@@ -661,7 +649,6 @@ function World:propagate_lighting(scroll)
                 ry = 1
                 cy = cy + 1
                 chunk = col and col[cy]
-                bg_chunk = bg_col and bg_col[cy]
             end
 
             idx = idx + map_w
@@ -673,7 +660,6 @@ function World:propagate_lighting(scroll)
             rx = 1
             cx = cx + 1
             col = data[cx]
-            bg_col = bg_data[cx]
         end
     end
 
@@ -778,18 +764,14 @@ function World:draw(scroll)
 
         -- returns fg+bg chunk data at given chunk coordinates, generating if missing
         -- (we assume fg exists <-> bg exists, since generate_chunk always creates both together)
-        local function fetch_chunks(cx, cy)
+        local function fetch_chunk(cx, cy)
             local col = self.data[cx]
             local chunk = col and col[cy] or nil
-            local bg_chunk
-            if chunk then
-                bg_chunk = self.bg_data[cx][cy]
-            else
+            if not chunk then
                 generate_chunk(self, cx, cy)
                 chunk = self.data[cx][cy]
-                bg_chunk = self.bg_data[cx][cy]
             end
-            return chunk, bg_chunk
+            return chunk
         end
 
         -- debug variables
@@ -808,31 +790,32 @@ function World:draw(scroll)
 
             local cy = cy0
             local ry = ry0
-            local chunk, bg_chunk = fetch_chunks(cx, cy)
+            local chunk = fetch_chunk(cx, cy)
 
             local screen_y = min_y * BS
             for ty = min_y, max_y do
+                local bk = self:block_key(rx, ry)
+
                 if min_cy == nil or cy < min_cy then min_cy = cy end
                 if max_cy == nil or cy > max_cy then max_cy = cy end
 
-                local rcol = chunk and chunk[rx]
-                local tile = rcol and rcol[ry]
-                local name = tile and block_name[tile]
-
-                if tile ~= nil and name ~= "air" then
-                    batch:add(quads[tile], screen_x, screen_y, 0, S, S)
-                    num_rendered_tiles = num_rendered_tiles + 1
+                -- check regular block
+                local tile = chunk.n[bk]
+                if tile ~= nil then
+                    local name = block_name[tile]
+                    if name ~= "air" then
+                        batch:add(quads[tile], screen_x, screen_y, 0, S, S)
+                        num_rendered_tiles = num_rendered_tiles + 1
+                    end
                 end
 
-                if nbwand(name, BF.SOLID) then
-                    local bg_rcol = bg_chunk and bg_chunk[rx]
-                    local bg_tile = bg_rcol and bg_rcol[ry]
-                    if bg_tile ~= nil then
-                        local bg_name = block_name[bg_tile]
-                        if bg_name ~= "air" then
-                            bg_batch:add(quads[bg_tile], screen_x, screen_y, 0, S, S)
-                            num_rendered_tiles = num_rendered_tiles + 1
-                        end
+                -- check background
+                local bg_tile = chunk.bg[bk]
+                if bg_tile ~= nil then
+                    local bg_name = block_name[bg_tile]
+                    if bg_name ~= "air" then
+                        bg_batch:add(quads[bg_tile], screen_x, screen_y, 0, S, S)
+                        num_rendered_tiles = num_rendered_tiles + 1
                     end
                 end
 
@@ -841,7 +824,7 @@ function World:draw(scroll)
                 if ry > CH then
                     ry = 1
                     cy = cy + 1
-                    chunk, bg_chunk = fetch_chunks(cx, cy)
+                    chunk = fetch_chunk(cx, cy)
                 end
 
                 screen_y = screen_y + BS
@@ -872,7 +855,7 @@ function World:draw(scroll)
     -- render the entities
     if config.cb.entities then
         bench:start("entities", Color.CYAN)
-        num_rendered_entities, num_updated_entities = systems.render.process(self.processed_chunks)
+        num_rendered_entities, num_updated_entities = systems.render.process(self)
         bench:finish("entities")
     end
 

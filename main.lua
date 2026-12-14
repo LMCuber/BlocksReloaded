@@ -32,6 +32,7 @@ engine.ecs.add(e, comp.Sprite:from_path("res/images/player_animations/dexter/run
 engine.ecs.add(e, comp.Hitbox:new(52, 80))
 engine.ecs.add(e, comp.CameraAnchor:new(6))
 engine.ecs.add(e, comp.Controllable:new())
+world:attach_entity(e, 400, 400)
 
 -- engine.ecs.create_entity(
 --     0, 0,
@@ -47,7 +48,6 @@ engine.ecs.add(e, comp.Controllable:new())
 --     comp.Inventory:new({"torch", "supertorch", "anvil"}, {10, 10, 3}, true)  -- inventory to place blocks
 -- )
 
-local processed_chunks = {}
 local current_menu = nil
 
 ---------------------------------------------------------------------
@@ -88,14 +88,14 @@ function love.update(dt)
 
     engine.preupdate()
 
-    processed_chunks = world:update(dt, sg.scroll)
+    world:update(dt, sg.scroll)
 
     systems.singletons.process(imgui_area)
 
-    -- other systems that don't just take processed_chunks as argument
+    -- other systems that don't just take world.processed_chunks as argument
     if config.cb.physics then
         bench:start("physics", Color.LIGHT_GRAY)
-        systems.physics.process(processed_chunks, world)
+        systems.physics.process(world.processed_chunks, world)
         bench:finish("physics", false)
     end
 
@@ -106,12 +106,12 @@ function love.update(dt)
 
     -- update the editing system
     if state.get(menu.state) == menu.state.NONE then
-        systems.editing.process(processed_chunks, world)
+        systems.editing.process(world.processed_chunks, world)
     end
 
     -- misc system updates
-    systems.controllable.process(processed_chunks, world)
-    systems.process_misc_update_systems(processed_chunks)
+    systems.controllable.process(world.processed_chunks, world)
+    systems.process_misc_update_systems(world.processed_chunks)
 end
 
 ---------------------------------------------------------------------
@@ -130,12 +130,12 @@ function love.draw()
     -- =================================================================
     love.graphics.push()
 
-    systems.camera.process(processed_chunks)
+    systems.camera.process(world.processed_chunks)
     world:draw(sg.scroll)
 
     -- render chunk border rectangles (visual)
     if config.cb.borders then
-        for _, chunk_key in ipairs(processed_chunks) do
+        for _, chunk_key in ipairs(world.processed_chunks) do
             love.graphics.setColor(Color.CYAN)
             local cx, cy = commons.unpack(chunk_key)
             local blit_x = cx * CW * BS
@@ -152,7 +152,7 @@ function love.draw()
     -- =================================================================
     -- 2D CAMERA ENDED!
     -- =================================================================
-    systems.process_misc_draw_systems(processed_chunks)
+    systems.process_misc_draw_systems(world.processed_chunks)
 
     -- =================================================================
     -- LIGHTMAP RENDERING -> canvas.main
@@ -180,9 +180,9 @@ function love.draw()
         shader = config.cb.lighting and shaders.lighting or nil
     end
     love.graphics.setShader(shader)
-    bench:start("palette", Color.PINK)
+    -- bench:start("palette", Color.PINK)
     love.graphics.draw(canvas.main, 0, 0)
-    bench:finish("palette")
+    -- bench:finish("palette")
     love.graphics.setShader(nil)
 
     -- =================================================================
@@ -203,7 +203,7 @@ function love.draw()
     love.graphics.setCanvas(nil)
     bench:draw()
     systems.imgui.process(imgui_area)
-    systems.inventory_ui.process(processed_chunks)
+    systems.inventory_ui.process(world.processed_chunks)
 
     if sg.keys["escape"].clicked and not sg.keys["escape"].consumed then
         love.event.quit()

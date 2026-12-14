@@ -3,7 +3,7 @@ local commons = require("src.libs.commons")
 local comp = require("src.components")
 
 -- CONSTANTS
-_G.CW = 16
+_G.CW = 32
 _G.CH = 32
 _G.BPS = 10
 _G.S = 3
@@ -20,7 +20,6 @@ _G.BF = {
     ORE          = 0,  -- coal, titanium, diamond, etc.
     ORNAMENT     = 0,  -- flowers, rocks, etc. Subset of "walkable".
     UNBREAKABLE  = 0,  -- blackstone etc.
-    SOLID        = 0,
     MENU         = 0,  -- workbench, anvil, etc that open up a menu
 }
 

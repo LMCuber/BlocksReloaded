@@ -169,122 +169,129 @@ function systems.imgui.process(imgui_area)
     imgui.end_()
 end
 
-function systems.render.process(chunks)
+function systems.render.process(world)
+    local chunks = world.processed_chunks
     local num_rendered = 0
     local num_updated = 0
 
-    for e_id = 1, ecs.counts["Sprite"] do
-        local tr = ecs.comps["Transform"][e_id]
-        local spr = ecs.comps["Sprite"][e_id]
+    for c = 1, #chunks do
+        local ci = chunks[c]
+        local ents = world.data[ci.x][ci.y].ents
 
-        if not tr or not spr then goto continue end
+        for e = 1, #ents do
+            local e_id = ents[e]
+            local tr = ecs.comps.Transform[e_id]
+            local spr = ecs.comps.Sprite[e_id]
 
-        local has_anim = false
-        local img_w, img_h, anim_data, quad
+            if not tr or not spr then goto continue end
 
-        if spr.has_anim then
-            anim_data = animlib.get(spr.anim_skin, spr.anim_mode)
-            -- animate the sprite
-            spr.anim = spr.anim + anim_data.speed * _G.dt
-            if spr.anim > anim_data.frames + 1 then
-                spr.anim = 1
-            end
-            quad = anim_data.quads[math.floor(spr.anim)]
-            _, _, img_w, img_h = quad:getViewport()
-            img_w = img_w * S
-            img_h = img_h * S
-            has_anim = true
-        else
-            img_w, img_h = spr.img:getDimensions()
-            -- don't forget to multiply pixel sizes by the scale factor!!
-            img_w, img_h = img_w * S, img_h * S
-        end
+            local has_anim = false
+            local img_w, img_h, anim_data, quad
 
-        -- chunk text
-        love.graphics.setColor(Color.ORANGE)
-
-        -- rendering location
-        -- local hitbox = ecs.try_component(ent_id, comp.Hitbox)
-        local hitbox = ecs.comps["Hitbox"][e_id]
-        if hitbox then
-            -- important check. we can't rely on race conditions between system updates
-            if hitbox.is_dynamic then
-                goto continue
-            end
-
-            -- center the image to the center of the hitbox
-            local draw_x = math.floor(tr.pos.x - (img_w - hitbox.w) / 2)
-            local draw_y = math.floor(tr.pos.y - (img_h - hitbox.h) / 2) + (has_anim and anim_data.offset or 0)
-            local vp_x = draw_x - sg.scroll.x
-            local vp_y = draw_y - sg.scroll.y
-
-            -- check if the image is even on the viewport
-            if (vp_x + img_w < 0 or vp_x > WIDTH or vp_y + img_h < 0 or vp_y > HEIGHT) then
-                goto norender
-            end
-
-            -- render the image
-            love.graphics.setColor(1, 1, 1)
-
-            -- animation needs different render parameters
-            if has_anim then
-                -- render portion of animation given quad offset
-                love.graphics.draw(
-                    anim_data.sprs,
-                    quad,
-                    draw_x + (tr.direc == -1 and img_w or 0),
-                    draw_y, 0,
-                    (tr.direc == -1 and -1 or 1) * S,
-                    S
-                )
+            if spr.has_anim then
+                anim_data = animlib.get(spr.anim_skin, spr.anim_mode)
+                -- animate the sprite
+                spr.anim = spr.anim + anim_data.speed * _G.dt
+                if spr.anim > anim_data.frames + 1 then
+                    spr.anim = 1
+                end
+                quad = anim_data.quads[math.floor(spr.anim)]
+                _, _, img_w, img_h = quad:getViewport()
+                img_w = img_w * S
+                img_h = img_h * S
+                has_anim = true
             else
-                -- no animation; render simple image
-                love.graphics.draw(
-                    spr.img,
-                    draw_x + (tr.direc == -1 and img_w or 0),
-                    draw_y, 0,
-                    (tr.direc == -1 and -1 or 1) * S,
-                    S
-                )
+                img_w, img_h = spr.img:getDimensions()
+                -- don't forget to multiply pixel sizes by the scale factor!!
+                img_w, img_h = img_w * S, img_h * S
             end
 
-            if config.cb.hitboxes then
-                -- hitbox
-                love.graphics.setColor(Color.ORANGE)
-                love.graphics.rectangle("line", tr.pos.x, tr.pos.y, hitbox.w, hitbox.h)
-                love.graphics.setFont(fonts.orbitron[12])
-                love.graphics.print(hitbox.w .. "x" .. hitbox.h, tr.pos.x, tr.pos.y - 20)
+            -- chunk text
+            love.graphics.setColor(Color.ORANGE)
 
-                -- image render location rectangle
-                love.graphics.setColor(Color.LIME)
-                love.graphics.rectangle("line", draw_x, draw_y, img_w, img_h)
-                love.graphics.setFont(fonts.orbitron[12])
-                love.graphics.print(img_w .. "x" .. img_h, tr.pos.x, tr.pos.y - 40)
+            -- rendering location
+            -- local hitbox = ecs.try_component(ent_id, comp.Hitbox)
+            local hitbox = ecs.comps.Hitbox[e_id]
+            if hitbox then
+                -- important check. we can't rely on race conditions between system updates
+                if hitbox.is_dynamic then
+                    goto continue
+                end
 
-                -- chunk
-                -- love.graphics.setFont(fonts.orbitron[12])
-                -- love.graphics.setColor(Color.CYAN)
-                -- love.graphics.print(cx .. ", " .. cy, tr.pos.x, tr.pos.y - 60)
+                -- center the image to the center of the hitbox
+                local draw_x = math.floor(tr.pos.x - (img_w - hitbox.w) / 2)
+                local draw_y = math.floor(tr.pos.y - (img_h - hitbox.h) / 2) + (has_anim and anim_data.offset or 0)
+                local vp_x = draw_x - sg.scroll.x
+                local vp_y = draw_y - sg.scroll.y
 
-                -- other debug information
-                -- local ctrl = ecs.try_component(ent_id, comp.Controllable)
-                -- if ctrl then
-                --     if ctrl.grounded then
-                --         love.graphics.setColor(Color.ORANGE)
-                --     end
-                -- end
-                love.graphics.setColor(Color.WHITE)
+                -- check if the image is even on the viewport
+                if (vp_x + img_w < 0 or vp_x > WIDTH or vp_y + img_h < 0 or vp_y > HEIGHT) then
+                    goto norender
+                end
+
+                -- render the image
+                love.graphics.setColor(1, 1, 1)
+
+                -- animation needs different render parameters
+                if has_anim then
+                    -- render portion of animation given quad offset
+                    love.graphics.draw(
+                        anim_data.sprs,
+                        quad,
+                        draw_x + (tr.direc == -1 and img_w or 0),
+                        draw_y, 0,
+                        (tr.direc == -1 and -1 or 1) * S,
+                        S
+                    )
+                else
+                    -- no animation; render simple image
+                    love.graphics.draw(
+                        spr.img,
+                        draw_x + (tr.direc == -1 and img_w or 0),
+                        draw_y, 0,
+                        (tr.direc == -1 and -1 or 1) * S,
+                        S
+                    )
+                end
+
+                if config.cb.hitboxes then
+                    -- hitbox
+                    love.graphics.setColor(Color.ORANGE)
+                    love.graphics.rectangle("line", tr.pos.x, tr.pos.y, hitbox.w, hitbox.h)
+                    love.graphics.setFont(fonts.orbitron[12])
+                    love.graphics.print(hitbox.w .. "x" .. hitbox.h, tr.pos.x, tr.pos.y - 20)
+
+                    -- image render location rectangle
+                    love.graphics.setColor(Color.LIME)
+                    love.graphics.rectangle("line", draw_x, draw_y, img_w, img_h)
+                    love.graphics.setFont(fonts.orbitron[12])
+                    love.graphics.print(img_w .. "x" .. img_h, tr.pos.x, tr.pos.y - 40)
+
+                    -- chunk
+                    -- love.graphics.setFont(fonts.orbitron[12])
+                    -- love.graphics.setColor(Color.CYAN)
+                    -- love.graphics.print(cx .. ", " .. cy, tr.pos.x, tr.pos.y - 60)
+
+                    -- other debug information
+                    -- local ctrl = ecs.try_component(ent_id, comp.Controllable)
+                    -- if ctrl then
+                    --     if ctrl.grounded then
+                    --         love.graphics.setColor(Color.ORANGE)
+                    --     end
+                    -- end
+                    love.graphics.setColor(Color.WHITE)
+                end
+            else 
+            error("Transform + Render also needs Hitbox") 
             end
-        else 
-           error("Transform + Render also needs Hitbox") 
+
+            num_rendered = num_rendered + 1
+
+            ::norender::
+            num_updated = num_updated + 1
+
+            ::continue::
         end
-
-        num_rendered = num_rendered + 1
-
-        ::norender::
-        num_updated = num_updated + 1
-
-        ::continue::
     end
 
     return num_rendered, num_updated
@@ -373,7 +380,7 @@ end
 function systems.camera.process(chunks)
     for e_id = 1, ecs.counts["CameraAnchor"] do
         local cam = ecs.comps["CameraAnchor"][e_id]
-        local tr = ecs.comps["Transform"][e_id]
+        local tr = ecs.comps.Transform[e_id]
 
         if not cam or not tr then goto continue end
 
@@ -389,20 +396,22 @@ function systems.camera.process(chunks)
 end
 
 function systems.controllable.process(chunks, world)
-    for e_id = 1, ecs.counts["Controllable"] do
-        local ctrl = ecs.comps["Controllable"][e_id]
-        local tr = ecs.comps["Transform"][e_id]
+    for e_id = 1, ecs.counts.Controllable do
+        local ctrl = ecs.comps.Controllable[e_id]
+        local tr = ecs.comps.Transform[e_id]
 
         if not ctrl or not tr then goto continue end
 
         -- flags
         local jump = false
 
+        tr.pos.x = tr.pos.x + 10
+
         -- check if entity is grounded, if so, check if there has been a jump input buffer
         local prev_grounded = ctrl.grounded
         ctrl.grounded = false
 
-        local hitbox = ecs.comps["Hitbox"][e_id]
+        local hitbox = ecs.comps.Hitbox[e_id]
         if hitbox then
             local probe_ty = math.floor((tr.pos.y + hitbox.h + 1) / BS)
             for ptx = math.floor(tr.pos.x / BS), math.floor((tr.pos.x + hitbox.w - 1) / BS) do
