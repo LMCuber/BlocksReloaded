@@ -108,11 +108,9 @@ end
 
 -------------------------------------------------
 
-function systems.process_misc_update_systems(chunks)
-    do return end
-
+function systems.process_misc_update_systems(world)
     for _, system in pairs(systems._misc_update) do
-        system.process(chunks)
+        system.process(world)
     end
 end
 
@@ -120,13 +118,13 @@ function systems.process_misc_draw_systems(chunks)
     do return end
 
     for _, system in pairs(systems._misc_draw) do
-        system.process(chunks)
+        system.process(world)
     end
 end
 
 -------------------------------------------------
 
-function systems._misc_update.timer.process(chunks)
+function systems._misc_update.timer.process(world)
     do return end
 
     for _, entry in ipairs(ecs.get_components(chunks, comp.Timer)) do
@@ -268,9 +266,9 @@ function systems.render.process(world)
                     love.graphics.print(img_w .. "x" .. img_h, tr.pos.x, tr.pos.y - 40)
 
                     -- chunk
-                    -- love.graphics.setFont(fonts.orbitron[12])
-                    -- love.graphics.setColor(Color.CYAN)
-                    -- love.graphics.print(cx .. ", " .. cy, tr.pos.x, tr.pos.y - 60)
+                    love.graphics.setFont(fonts.orbitron[12])
+                    love.graphics.setColor(Color.CYAN)
+                    love.graphics.print(ci.x .. ", " .. ci.y, tr.pos.x, tr.pos.y - 60)
 
                     -- other debug information
                     -- local ctrl = ecs.try_component(ent_id, comp.Controllable)
@@ -297,194 +295,216 @@ function systems.render.process(world)
     return num_rendered, num_updated
 end
 
-function systems.physics.process(chunks, world)
-    do return end
+function systems.physics.process(world)
     local debug_rects = {}
 
-    for _, entry in ipairs(ecs.get_components(chunks, comp.Transform, comp.Sprite, comp.Hitbox)) do
-        local ent_id, _, _, tr, sprite, hitbox = commons.unpack(entry)
+    local chunks = world.processed_chunks
+    for c = 1, #chunks do
+        local ci = chunks[c]
+        local ents = world.data[ci.x][ci.y].ents
 
-        -- initialize dynamic hitbox
-        if hitbox.is_dynamic then
-            local anim_data = animlib.get(spr.anim_skin, spr.anim_mode)
-            local _, _, w, h = anim_data.quads[math.floor(spr.anim)]:getViewport()
-            hitbox.w, hitbox.h = w * S, h * S
-            hitbox.is_dynamic = false
-        end
+        for e = 1, #ents do
+            local e_id = ents[e]
+            local tr = ecs.comps.Transform[e_id]
+            local spr = ecs.comps.Sprite[e_id]
+            local hitbox = ecs.comps.Hitbox[e_id]
 
-        -- --- Y-COLLISION ---
-        tr.vel.y = tr.vel.y + tr.gravity * _G.dt
-        tr.pos.y = tr.pos.y + tr.vel.y * _G.dt
+            if not tr or not spr or not hitbox then goto continue end
 
-        -- calculate tile boundaries
-        local min_tx = math.floor(tr.pos.x / BS)
-        local max_tx = math.floor((tr.pos.x + hitbox.w - 1) / BS)
-        local min_ty = math.floor(tr.pos.y / BS)
-        local max_ty = math.floor((tr.pos.y + hitbox.h - 1) / BS)
-
-        for ty = min_ty, max_ty do
-            for tx = min_tx, max_tx do
-                local tile_id = world:abs_pos_to_tile(tx, ty)
-                local name = blocks.name[tile_id]
-
-                if name and nbwand(name, BF.WALKABLE) then
-                    local bx, by = tx * BS, ty * BS
-
-                    if hitbox:aabb(tr.pos.x, tr.pos.y, blocks.HITBOX, bx, by) then
-                        table.insert(sg.late_rects, {bx, by, BS, BS, Color.PURPLE})
-                        if tr.vel.y > 0 then
-                            tr.pos.y = by - hitbox.h
-                        else
-                            tr.pos.y = by + BS
-                        end
-                        tr.vel.y = 0
-                    end
-                end
+            if hitbox.is_dynamic then
+                local anim_data = animlib.get(spr.anim_skin, spr.anim_mode)
+                local _, _, w, h = anim_data.quads[math.floor(spr.anim)]:getViewport()
+                hitbox.w, hitbox.h = w * S, h * S
+                hitbox.is_dynamic = false
             end
-        end
 
-        -- --- X-COLLISION ---
-        tr.pos.x = tr.pos.x + tr.vel.x * _G.dt
+            -- --- Y-COLLISION ---
+            tr.vel.y = tr.vel.y + tr.gravity * _G.dt
+            tr.pos.y = tr.pos.y + tr.vel.y * _G.dt
 
-        -- (recalculate tile boundaries)
-        min_tx = math.floor(tr.pos.x / BS)
-        max_tx = math.floor((tr.pos.x + hitbox.w - 1) / BS)
-        min_ty = math.floor(tr.pos.y / BS)
-        max_ty = math.floor((tr.pos.y + hitbox.h - 1) / BS)
+            -- calculate tile boundaries
+            local min_tx = math.floor(tr.pos.x / BS)
+            local max_tx = math.floor((tr.pos.x + hitbox.w - 1) / BS)
+            local min_ty = math.floor(tr.pos.y / BS)
+            local max_ty = math.floor((tr.pos.y + hitbox.h - 1) / BS)
 
-        for ty = min_ty, max_ty do
-            for tx = min_tx, max_tx do
-                local tile_id = world:abs_pos_to_tile(tx, ty)
-                local name = blocks.name[tile_id]
+            for ty = min_ty, max_ty do
+                for tx = min_tx, max_tx do
+                    local tile_id = world:abs_pos_to_tile(tx, ty)
+                    local name = blocks.name[tile_id]
 
-                if name and nbwand(name, BF.WALKABLE) then
-                    local bx, by = tx * BS, ty * BS
-                    if hitbox:aabb(tr.pos.x, tr.pos.y, blocks.HITBOX, bx, by) then
-                        table.insert(sg.late_rects, {bx, by, BS, BS, Color.PURPLE})
-                        if tr.vel.x > 0 then
-                            tr.pos.x = bx - hitbox.w
-                        else
-                            tr.pos.x = bx + BS
+                    if name and nbwand(name, BF.WALKABLE) then
+                        local bx, by = tx * BS, ty * BS
+
+                        if hitbox:aabb(tr.pos.x, tr.pos.y, blocks.HITBOX, bx, by) then
+                            table.insert(sg.late_rects, {bx, by, BS, BS, Color.PURPLE})
+                            if tr.vel.y > 0 then
+                                tr.pos.y = by - hitbox.h
+                            else
+                                tr.pos.y = by + BS
+                            end
+                            tr.vel.y = 0
                         end
                     end
                 end
             end
-        end
 
-        ::continue::
+            -- --- X-COLLISION ---
+            tr.pos.x = tr.pos.x + tr.vel.x * _G.dt
+
+            -- (recalculate tile boundaries)
+            min_tx = math.floor(tr.pos.x / BS)
+            max_tx = math.floor((tr.pos.x + hitbox.w - 1) / BS)
+            min_ty = math.floor(tr.pos.y / BS)
+            max_ty = math.floor((tr.pos.y + hitbox.h - 1) / BS)
+
+            for ty = min_ty, max_ty do
+                for tx = min_tx, max_tx do
+                    local tile_id = world:abs_pos_to_tile(tx, ty)
+                    local name = blocks.name[tile_id]
+
+                    if name and nbwand(name, BF.WALKABLE) then
+                        local bx, by = tx * BS, ty * BS
+                        if hitbox:aabb(tr.pos.x, tr.pos.y, blocks.HITBOX, bx, by) then
+                            table.insert(sg.late_rects, {bx, by, BS, BS, Color.PURPLE})
+                            if tr.vel.x > 0 then
+                                tr.pos.x = bx - hitbox.w
+                            else
+                                tr.pos.x = bx + BS
+                            end
+                        end
+                    end
+                end
+            end
+
+            ::continue::
+        end
     end
 
     return debug_rects
 end
 
-function systems.camera.process(chunks)
-    for e_id = 1, ecs.counts["CameraAnchor"] do
-        local cam = ecs.comps["CameraAnchor"][e_id]
-        local tr = ecs.comps.Transform[e_id]
+function systems.camera.process(world)
+    local chunks = world.processed_chunks
+    for c = 1, #chunks do
+        local ci = chunks[c]
+        local ents = world.data[ci.x][ci.y].ents
 
-        if not cam or not tr then goto continue end
+        for e = 1, #ents do
+            local e_id = ents[e]
+            local cam = ecs.comps.CameraAnchor[e_id]
+            local tr = ecs.comps.Transform[e_id]
 
-        sg.fake_scroll.x = sg.fake_scroll.x + (tr.pos.x - sg.fake_scroll.x - WIDTH / 2 + 15) * cam.speed * dt
-        sg.fake_scroll.y = sg.fake_scroll.y + (tr.pos.y - sg.fake_scroll.y - HEIGHT / 2 + 15) * cam.speed * dt
+            if not cam or not tr then goto continue end
 
-        sg.scroll.x = math.floor(sg.fake_scroll.x)
-        sg.scroll.y = math.floor(sg.fake_scroll.y)
-        love.graphics.translate(-sg.scroll.x, -sg.scroll.y)
+            sg.fake_scroll.x = sg.fake_scroll.x + (tr.pos.x - sg.fake_scroll.x - WIDTH / 2 + 15) * cam.speed * dt
+            sg.fake_scroll.y = sg.fake_scroll.y + (tr.pos.y - sg.fake_scroll.y - HEIGHT / 2 + 15) * cam.speed * dt
 
-        ::continue::
+            sg.scroll.x = math.floor(sg.fake_scroll.x)
+            sg.scroll.y = math.floor(sg.fake_scroll.y)
+            love.graphics.translate(-sg.scroll.x, -sg.scroll.y)
+
+            ::continue::
+        end
     end
 end
 
-function systems.controllable.process(chunks, world)
-    for e_id = 1, ecs.counts.Controllable do
-        local ctrl = ecs.comps.Controllable[e_id]
-        local tr = ecs.comps.Transform[e_id]
+function systems.controllable.process(world)
+    local chunks = world.processed_chunks
+    for c = 1, #chunks do
+        local ci = chunks[c]
+        local ents = world.data[ci.x][ci.y].ents
 
-        if not ctrl or not tr then goto continue end
+        for e = 1, #ents do
+            local e_id = ents[e]
+            local ctrl = ecs.comps.Controllable[e_id]
+            local tr = ecs.comps.Transform[e_id]
+            local spr = ecs.comps.Sprite[e_id]
 
-        -- flags
-        local jump = false
+            if not ctrl or not tr or not spr then goto continue end
 
-        tr.pos.x = tr.pos.x + 10
+            -- flags
+            local jump = false
 
-        -- check if entity is grounded, if so, check if there has been a jump input buffer
-        local prev_grounded = ctrl.grounded
-        ctrl.grounded = false
+            -- check if entity is grounded, if so, check if there has been a jump input buffer
+            local prev_grounded = ctrl.grounded
+            ctrl.grounded = false
 
-        local hitbox = ecs.comps.Hitbox[e_id]
-        if hitbox then
-            local probe_ty = math.floor((tr.pos.y + hitbox.h + 1) / BS)
-            for ptx = math.floor(tr.pos.x / BS), math.floor((tr.pos.x + hitbox.w - 1) / BS) do
-                local block_id = world:abs_pos_to_tile(ptx, probe_ty)
-                local name  = blocks.name[block_id]
-                if name and nbwand(name, BF.WALKABLE) then
-                    ctrl.grounded = true
-                    -- check if there was a jump buffer
-                    if ctrl.jump_buffered ~= nil and love.timer.getTime() - ctrl.jump_buffered <= ctrl.jump_buffer then
-                        jump = true
-                        ctrl.jump_buffered = nil
+            local hitbox = ecs.comps.Hitbox[e_id]
+            if hitbox then
+                local probe_ty = math.floor((tr.pos.y + hitbox.h + 1) / BS)
+                for ptx = math.floor(tr.pos.x / BS), math.floor((tr.pos.x + hitbox.w - 1) / BS) do
+                    local block_id = world:abs_pos_to_tile(ptx, probe_ty)
+                    local name  = blocks.name[block_id]
+                    if name and nbwand(name, BF.WALKABLE) then
+                        ctrl.grounded = true
+                        -- check if there was a jump buffer
+                        if ctrl.jump_buffered ~= nil and love.timer.getTime() - ctrl.jump_buffered <= ctrl.jump_buffer then
+                            jump = true
+                            ctrl.jump_buffered = nil
+                        end
+                        break
                     end
-                    break
                 end
             end
-        end
 
-        -- the entity came off the ground (since it was grounded in the near past but not according to current calculations)
-        if prev_grounded and not ctrl.grounded then
-            ctrl.coyote_timer = love.timer.getTime()
-        end
-
-        -- controlling movement with keyboard
-        if sg.keys["a"].down or sg.keys["d"].down or joystick.axis_any("HOR") then
-            if ctrl.grounded then
-                spr.anim_mode = "run"
+            -- the entity came off the ground (since it was grounded in the near past but not according to current calculations)
+            if prev_grounded and not ctrl.grounded then
+                ctrl.coyote_timer = love.timer.getTime()
             end
-        else
-            if ctrl.grounded then
-                spr.anim_mode = "idle"
-            end
-            tr.vel.x = 0
-        end
 
-        if sg.keys["a"].down or joystick.axis_left("HOR") then
-            tr.vel.x = -310
-            tr.direc = -1
-        elseif sg.keys["d"].down or joystick.axis_right("HOR") then
-            tr.vel.x = 310
-            tr.direc = 1
-        end
-
-        -- jumping with keyboard
-        if (sg.keys["w"].clicked or joystick.is_clicked("bottom")) then
-            if ctrl.grounded or (ctrl.coyote_timer ~= nil and love.timer.getTime() - ctrl.coyote_timer <= ctrl.coyote_time) then
-                jump = true
-            elseif ctrl.coyote_timer ~= nil and love.timer.getTime() - ctrl.coyote_timer <= ctrl.coyote_time then
-                jump = true
-                ctrl.coyote_timer = nil
+            -- controlling movement with keyboard
+            if sg.keys["a"].down or sg.keys["d"].down or joystick.axis_any("HOR") then
+                if ctrl.grounded then
+                    spr.anim_mode = "run"
+                end
             else
-                ctrl.jump_buffered = love.timer.getTime()
+                if ctrl.grounded then
+                    spr.anim_mode = "idle"
+                end
+                tr.vel.x = 0
             end
-        end
 
-        -- cutting jump short
-        if (sg.keys["w"].released) then
-            if tr.vel.y < 0 then
-                tr.vel.y = tr.vel.y * 0.6
+            if sg.keys["a"].down or joystick.axis_left("HOR") then
+                tr.vel.x = -310
+                tr.direc = -1
+            elseif sg.keys["d"].down or joystick.axis_right("HOR") then
+                tr.vel.x = 310
+                tr.direc = 1
             end
-        end
 
-        -- resolve the flags
-        if jump then
-            tr.vel.y = -850
-            spr.anim_mode = "jump"
-        end
+            -- jumping with keyboard
+            if (sg.keys["w"].clicked or joystick.is_clicked("bottom")) then
+                if true or ctrl.grounded or (ctrl.coyote_timer ~= nil and love.timer.getTime() - ctrl.coyote_timer <= ctrl.coyote_time) then
+                    jump = true
+                elseif ctrl.coyote_timer ~= nil and love.timer.getTime() - ctrl.coyote_timer <= ctrl.coyote_time then
+                    jump = true
+                    ctrl.coyote_timer = nil
+                else
+                    ctrl.jump_buffered = love.timer.getTime()
+                end
+            end
 
-        ::continue::
+            -- cutting jump short
+            if (sg.keys["w"].released) then
+                if tr.vel.y < 0 then
+                    tr.vel.y = tr.vel.y * 0.6
+                end
+            end
+
+            -- resolve the flags
+            if jump then
+                tr.vel.y = -850
+                spr.anim_mode = "jump"
+            end
+
+            ::continue::
+        end
     end
 end
 
-function systems.inventory_ui.process(chunks)
-    do return end
+function systems.inventory_ui.process(world)
+    local chunks = world.processed_chunks
 
     local inv_batch = love.graphics.newSpriteBatch(blocks.sprs, 64)
     local anchor_x = 600
@@ -493,129 +513,150 @@ function systems.inventory_ui.process(chunks)
     local y = anchor_y
     local lw = 1  -- line width
 
-    for _, entry in ipairs(ecs.get_components(chunks, comp.Inventory)) do
-        local ent_id, _, _, inv = commons.unpack(entry)
-        if inv.render then
-            -- render background
-            love.graphics.setColor(Color.NAVY)
-            love.graphics.rectangle("fill", x - lw, y - lw, #inv.items * (BS + lw) + lw, BS + lw * 2)
-            love.graphics.setColor(Color.WHITE)
+    for c = 1, #chunks do
+        local ci = chunks[c]
+        local ents = world.data[ci.x][ci.y].ents
 
-            -- render the individual blocks
-            for i = 1, #inv.items do
-                local tile = inv.items[i]
-                local id = blocks.id[tile]
-                inv_batch:add(blocks.quads[id], x, y, 0, S, S)
+        for e = 1, #ents do
+            local e_id = ents[e]
+            local inv = ecs.comps.Inventory[e_id]
 
-                -- increment
-                x = x + BS + lw
+            if not inv then goto continue end
+            
+            if inv.render then
+                -- render background
+                love.graphics.setColor(Color.NAVY)
+                love.graphics.rectangle("fill", x - lw, y - lw, #inv.items * (BS + lw) + lw, BS + lw * 2)
+                love.graphics.setColor(Color.WHITE)
+
+                -- render the individual blocks
+                for i = 1, #inv.items do
+                    local tile = inv.items[i]
+                    local id = blocks.id[tile]
+                    inv_batch:add(blocks.quads[id], x, y, 0, S, S)
+
+                    -- increment
+                    x = x + BS + lw
+                end
+
+                -- highlight selected item
+                love.graphics.setColor(Color.WHITE)
+                love.graphics.setLineWidth(1)
+                love.graphics.rectangle("line", anchor_x + (inv.index - 1) * BS, y - lw, BS + lw * 2, BS + lw * 2)
+                love.graphics.setLineWidth(1)
+
+                -- react to mouse wheel input if is controllable
+                local ctrl = ecs.comps.Controllable[e_id]
+                if ctrl then
+                    local inc = sg.wheels.y
+                    inv.index = inv.index + inc
+                    inv.index = math.max(math.min(inv.index, #inv.items), 1)
+                end
             end
 
-            -- highlight selected item
-            love.graphics.setColor(Color.WHITE)
-            love.graphics.setLineWidth(1)
-            love.graphics.rectangle("line", anchor_x + (inv.index - 1) * BS, y - lw, BS + lw * 2, BS + lw * 2)
-            love.graphics.setLineWidth(1)
-
-            -- react to mouse wheel input if is controllable
-            local ctrl = ecs.try_component(ent_id, comp.Controllable)
-            if ctrl then
-                local inc = sg.wheels.y
-                inv.index = inv.index + inc
-                inv.index = math.max(math.min(inv.index, #inv.items), 1)
-            end
+            ::continue::
         end
     end
 
     love.graphics.draw(inv_batch)
 end
 
-function systems.editing.process(chunks, world)
-    do return end
-
+function systems.editing.process(world)
     local Intent = comp.Intent
 
-    -- controllable + inventory *semantically* means that the entity can edit (might be subject to change)
-    for _, entry in ipairs(ecs.get_components(chunks, comp.Inventory, comp.Controllable)) do
-        local ent_id, _, _, inv, ctrl = commons.unpack(entry)
+    -- !!! controllable + inventory *semantically* means that the entity can edit (might be subject to change)
+    local chunks = world.processed_chunks
+    for c = 1, #chunks do
+        local ci = chunks[c]
+        local ents = world.data[ci.x][ci.y].ents
 
-        -- get the mouse position and current hovering block
-        local mx, my = sg.mouse.x, sg.mouse.y
-        local cx, cy, rx, ry = world:mouse_to_timbre(mx, my, sg.scroll)
-        local current = blocks.name[world:get(cx, cy, rx, ry)]
+        for e = 1, #ents do
+            local e_id = ents[e]
+            local inv = ecs.comps.Inventory[e_id]
+            local ctrl = ecs.comps.Controllable[e_id]
 
-        -- visual block hover rectanglem
-        local rect_x = (cx * CW + rx - 1) * BS  -- bc 1-based indexing
-        local rect_y = (cy * CH + ry - 1) * BS
-        table.insert(sg.late_rects, {rect_x, rect_y, BS, BS, Color.ORANGE})
+            if not inv or not inv then goto continue end
 
-        -- check right click causing some 'interaction'
-        if sg.buttons[Button.RIGHT].clicked then
-            if bwand(current, BF.MENU) then
-                if current == "anvil" then
-                    engine.state.set_next(menu.state, menu.state.ANVIL)
+            -- get the mouse position and current hovering block
+            local mx, my = sg.mouse.x, sg.mouse.y
+            local cx, cy, rx, ry = world:mouse_to_timbre(mx, my, sg.scroll)
+            local current = blocks.name[world:get(cx, cy, rx, ry)]
+
+            -- visual block hover rectanglem
+            local rect_x = (cx * CW + rx - 1) * BS  -- bc 1-based indexing
+            local rect_y = (cy * CH + ry - 1) * BS
+            table.insert(sg.late_rects, {rect_x, rect_y, BS, BS, Color.ORANGE})
+
+            -- check right click causing some 'interaction'
+            if sg.buttons[Button.RIGHT].clicked then
+                if bwand(current, BF.MENU) then
+                    if current == "anvil" then
+                        engine.state.set_next(menu.state, menu.state.ANVIL)
+                    end
                 end
             end
-        end
 
-        -- check which action is triggered by clicking mouse
-        if sg.buttons[Button.LEFT].clicked and not sg.buttons[Button.LEFT].consumed then
-            if current == nil or bwand(current, BF.EMPTY) then
-                ctrl.intent = Intent.PLACE
-            else
-                ctrl.intent = Intent.BREAK
-            end
-            sg.buttons[Button.LEFT].consumed = true
-        end
-
-        -- diminish intent
-        if sg.buttons[Button.LEFT].released then
-            ctrl.intent = Intent.NONE
-        end
-
-        -- RIGHT MOUSE TESTING
-        if false and sg.buttons[Button.RIGHT].clicked and not sg.buttons[Button.LEFT].consumed then
-            local tr = ecs.try_component(ent_id, comp.Transform)
-            local hitbox = ecs.try_component(ent_id, comp.Hitbox)
-
-            -- mouse_(x/y) are the in-game coordinates of the mouse
-            local mouse_x = mx + sg.scroll.x
-            local mouse_y = my + sg.scroll.y
-
-            local dy = mouse_y - tr.pos.y
-            local dx = mouse_x - tr.pos.x
-
-            local angle_range = math.pi / 3
-            for ao = -10, 10 do
-                local angle = commons.atan2(dy, dx) + (ao / 20 * angle_range)
-                local m = 1000
-                local xvel = math.cos(angle) * m
-                local yvel = math.sin(angle) * m
-
-                ecs.create_entity(
-                    cx, cy,
-                    comp.Transform:new(
-                        Vec2:new(tr.pos.x + hitbox.w / 2 - 6, tr.pos.y + hitbox.h / 2 - 6),
-                        Vec2:new(xvel, yvel),
-                        0.2
-                    ),
-                    comp.Sprite:from_path("res/images/bullet.png", false),
-                    comp.Hitbox:new(12, 12),
-                    comp.Timer:new(1)
-                )
-            end
-
-            sg.buttons[Button.LEFT].consumed = true
-        end
-
-        if sg.buttons[Button.LEFT].down then
-            if ctrl.intent == Intent.PLACE then
+            -- check which action is triggered by clicking mouse
+            if sg.buttons[Button.LEFT].clicked and not sg.buttons[Button.LEFT].consumed then
                 if current == nil or bwand(current, BF.EMPTY) then
-                    world:place(cx, cy, rx, ry, inv.items[inv.index])
+                    ctrl.intent = Intent.PLACE
+                else
+                    ctrl.intent = Intent.BREAK
                 end
-            elseif ctrl.intent == Intent.BREAK then
-                world:break_(cx, cy, rx, ry)
+                sg.buttons[Button.LEFT].consumed = true
             end
+
+            -- diminish intent
+            if sg.buttons[Button.LEFT].released then
+                ctrl.intent = Intent.NONE
+            end
+
+            -- RIGHT MOUSE TESTING
+            if false and sg.buttons[Button.RIGHT].clicked and not sg.buttons[Button.LEFT].consumed then
+                local tr = ecs.try_component(ent_id, comp.Transform)
+                local hitbox = ecs.try_component(ent_id, comp.Hitbox)
+
+                -- mouse_(x/y) are the in-game coordinates of the mouse
+                local mouse_x = mx + sg.scroll.x
+                local mouse_y = my + sg.scroll.y
+
+                local dy = mouse_y - tr.pos.y
+                local dx = mouse_x - tr.pos.x
+
+                local angle_range = math.pi / 3
+                for ao = -10, 10 do
+                    local angle = commons.atan2(dy, dx) + (ao / 20 * angle_range)
+                    local m = 1000
+                    local xvel = math.cos(angle) * m
+                    local yvel = math.sin(angle) * m
+
+                    ecs.create_entity(
+                        cx, cy,
+                        comp.Transform:new(
+                            Vec2:new(tr.pos.x + hitbox.w / 2 - 6, tr.pos.y + hitbox.h / 2 - 6),
+                            Vec2:new(xvel, yvel),
+                            0.2
+                        ),
+                        comp.Sprite:from_path("res/images/bullet.png", false),
+                        comp.Hitbox:new(12, 12),
+                        comp.Timer:new(1)
+                    )
+                end
+
+                sg.buttons[Button.LEFT].consumed = true
+            end
+
+            if sg.buttons[Button.LEFT].down then
+                if ctrl.intent == Intent.PLACE then
+                    if current == nil or bwand(current, BF.EMPTY) then
+                        world:place(cx, cy, rx, ry, inv.items[inv.index])
+                    end
+                elseif ctrl.intent == Intent.BREAK then
+                    world:break_(cx, cy, rx, ry)
+                end
+            end
+
+            ::continue::
         end
     end
 end
@@ -706,23 +747,25 @@ function systems.late_rects.process()
     sg.late_rects = {}
 end
 
-function systems._misc_update.relocate.process(chunks)
-    do return end
+local relocates = {}
+function systems._misc_update.relocate.process(world)
+    local chunks = world.processed_chunks
+    local n = 0
 
-    for _, entry in ipairs(ecs.get_components(chunks, comp.Transform)) do
-        local ent_id, cx, cy, tr = commons.unpack(entry)
+    for c = 1, #chunks do
+        local ci = chunks[c]
+        local ents = world.data[ci.x][ci.y].ents
 
-        local perc_x = ((tr.pos.x / BS) - (cx * CW)) / CW
-        local perc_y = ((tr.pos.y / BS) - (cy * CH)) / CH
+        for e = 1, #ents do
+            local e_id = ents[e]
+            local tr = ecs.comps.Transform[e_id]
 
-        if perc_x < 0 then
-            ecs.relocate_entity(ent_id, cx, cy, cx - 1, cy)
-        elseif perc_x >= 1 then
-            ecs.relocate_entity(ent_id, cx, cy, cx + 1, cy)
-        elseif perc_y < 0 then
-            ecs.relocate_entity(ent_id, cx, cy, cx, cy - 1)
-        elseif perc_y >= 1 then
-            ecs.relocate_entity(ent_id, cx, cy, cx, cy + 1)
+            local perc_x = ((tr.pos.x / BS) - (ci.x * CW)) / CW
+            local perc_y = ((tr.pos.y / BS) - (ci.y * CH)) / CH
+            if perc_x < 0 or perc_x >= 1 or perc_y < 0 or perc_y >= 1 then
+                world:relocate_entity(e_id, ci.x, ci.y, tr.pos.x, tr.pos.y)
+                n = n + 1
+            end
         end
     end
 end

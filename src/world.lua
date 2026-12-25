@@ -185,6 +185,7 @@ function World:generate_chunk(cx, cy)
     end
 
     chunk = self:modify_chunk(cx, cy)
+    -- chunk = self.data[cx][cy]
 
     return chunk
 end
@@ -254,14 +255,13 @@ function World:modify_chunk(cx, cy)
     end
 
     local chunk = self:getc(cx, cy)
-    if chunk == nil then
-        return nil
-    end
+    if chunk == nil then return nil end
 
     for x = 1, CW do
         for y = 1, CH do
             local bk = self:block_key(x, y)
-            local name = blocks.name[bk]
+            local tile = chunk.n[bk]
+            local name = blocks.name[tile]
             local abs_x = cx * CW + x
             local abs_y = cy * CH + y
 
@@ -278,7 +278,7 @@ function World:modify_chunk(cx, cy)
                     else
                         flower = "orchid"
                     end
-                    self:set(cx, cy, x, y - 1, flower)
+                    self:set(cx, cy, x, y, flower)
                 end
 
                 -- tree
@@ -493,16 +493,15 @@ function World:mouse_to_timbre(mx, my, scroll)
 end
 
 function World:place(cx, cy, rx, ry, name)
-    self.data[cx][cy][rx][ry] = blocks.id[name]
+    self.data[cx][cy].n[self:block_key(rx, ry)] = blocks.id[name]
     self.light_dirty = true
 end
 
-function World:break_(cx, cy, block_x, block_y)
-    local name = blocks.name[self.data[cx][cy][block_x][block_y]]
-    if bwand(name, BF.UNBREAKABLE) then
-        return
-    end
-    self.data[cx][cy][block_x][block_y] = blocks.id["air"]
+function World:break_(cx, cy, rx, ry)
+    local bk = self:block_key(rx, ry)
+    local name = blocks.name[self.data[cx][cy].n[bk]]
+    if bwand(name, BF.UNBREAKABLE) then return end
+    self.data[cx][cy].n[bk] = blocks.id["air"]
     self.light_dirty = true
 end
 
@@ -548,7 +547,8 @@ function World:set_processed_chunks(scroll)
     for y = chunk_topleft.y - safeabs_y, chunk_bottomright.y + safeabs_y do
         for x = chunk_topleft.x - safeabs_y, chunk_bottomright.x + safeabs_y do
             table.insert(self.processed_chunks, Vec2:new(x, y))
-            if not self.data[x] or not self.data[x][y] then
+            local chunk = self.data[x] and self.data[x][y]
+            if not chunk or #chunk.n == 0 then
                 self:generate_chunk(x, y)
             end
         end
@@ -717,6 +717,27 @@ function World:propagate_lighting(scroll)
     self.light_tex:replacePixels(self.light_data)
 
     _G.debug_info["light steps"] = steps
+end
+
+function World:relocate_entity(ent_id, og_cx, og_cy, pos_x, pos_y)
+    -- position is in PIXELS!
+    -- swap-remove the entity from the original ents list in O(1)
+    local ents = self.data[og_cx][og_cy].ents
+    for i = 1, #ents do
+        if ents[i] == ent_id then
+            -- put the last entry into this spot
+            ents[i] = ents[#ents]
+            -- make it nil so the size shrinks
+            ents[#ents] = nil
+            -- only do this once obviously  also prevent removing while iterating)
+            break
+        end
+    end
+
+    -- add entity to the new ents list
+    local new_cx = math.floor(pos_x / (BS * CW))
+    local new_cy = math.floor(pos_y / (BS * CH))
+    table.insert(self.data[new_cx][new_cy].ents, ent_id)
 end
 
 function World:prepare_lighting_shader(scroll)

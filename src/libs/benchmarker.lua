@@ -1,6 +1,7 @@
 local Color = require("src.color")
 local fonts = require("src.fonts")
 local commons = require("src.libs.commons")
+local OD = require("src.libs.od")
 
 local Benchmarker = {}
 Benchmarker.__index = Benchmarker
@@ -9,7 +10,7 @@ function Benchmarker:new(width)
     local obj = {
         width = width or 100,
         freq = 0.5,
-        times = {},  -- name (key) -> {time, color}
+        times = OD.new(),  -- ordered dict: name (key) -> {time, color},
         last_update = love.timer.getTime(),
     }
     setmetatable(obj, Benchmarker)
@@ -17,23 +18,24 @@ function Benchmarker:new(width)
 end
 
 function Benchmarker:start(key, color)
-    if not self.times[key] then
-        self.times[key] = {saved = nil, start_time = nil, color = color, refreshed = nil}
+    -- print(key)
+    if not self.times:get(key) then
+        self.times:add(key, {saved = nil, start_time = nil, color = color, refreshed = nil})
     end
-    self.times[key].start_time = love.timer.getTime()
-    self.times[key].refreshed = true
+    self.times:get(key).start_time = love.timer.getTime()
+    self.times:get(key).refreshed = true
 end
 
 function Benchmarker:finish(key, p)
-    local elapsed = love.timer.getTime() - self.times[key].start_time
-    if not self.times[key].time then
-        self.times[key].time = elapsed
+    local elapsed = love.timer.getTime() - self.times:get(key).start_time
+    if not self.times:get(key).time then
+        self.times:get(key).time = elapsed
     else
-        self.times[key].time = self.times[key].time + 0.08 * (elapsed - self.times[key].time)
+        self.times:get(key).time = self.times:get(key).time + 0.08 * (elapsed - self.times:get(key).time)
     end
 
     if p then
-        print(commons.round_to(self.times[key].time * 1000, 0.001) .. " / " .. 1 / love.timer.getFPS() * 1000 .. " ms")
+        print(commons.round_to(self.times:get(key).time * 1000, 0.001) .. " / " .. 1 / love.timer.getFPS() * 1000 .. " ms")
     end
 end
 
@@ -52,7 +54,7 @@ function Benchmarker:draw(percent)
     -- end
     times = self.times
 
-    for _, payload in pairs(times) do
+    for _, payload in times:entries() do
         if payload.refreshed then
             sum = sum + payload.time
         end
@@ -60,7 +62,7 @@ function Benchmarker:draw(percent)
 
     local xo = 180
     local m = 1
-    for key, payload in pairs(times) do
+    for key, payload in times:entries() do
         local time, color = payload.time, payload.color
 
         if not payload.refreshed then goto continue end
@@ -87,7 +89,7 @@ function Benchmarker:draw(percent)
             local mspf = 1 / love.timer.getFPS() * 1000  -- milliseconds per frame
             statistic = string.format("%.0f%%", mils / mspf * 100)
         else
-            statistic = string.format("%.1f", mils)
+            statistic = string.format("%.2f", mils)
         end
         love.graphics.print(statistic, xo + total_w - w / 2 - 12, 46 - 24 * m)
 
@@ -100,7 +102,7 @@ function Benchmarker:draw(percent)
 
     love.graphics.setColor(Color.WHITE)
 
-    for key, payload in pairs(times) do
+    for key, payload in times:entries() do
         payload.refreshed = false
     end
 end

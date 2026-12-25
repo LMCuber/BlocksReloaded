@@ -32,6 +32,7 @@ engine.ecs.add(e, comp.Sprite:from_path("res/images/player_animations/dexter/run
 engine.ecs.add(e, comp.Hitbox:new(52, 80))
 engine.ecs.add(e, comp.CameraAnchor:new(6))
 engine.ecs.add(e, comp.Controllable:new())
+engine.ecs.add(e, comp.Inventory:new({"torch", "supertorch", "anvil"}, {10, 10, 3}, true))
 world:attach_entity(e, 400, 400)
 
 -- engine.ecs.create_entity(
@@ -57,7 +58,7 @@ function love.load()
     _G.canvas = {
         main = love.graphics.newCanvas(love.graphics.getWidth(), love.graphics.getHeight()),  -- penultimate canvas before blitting onto main window
         deep = love.graphics.newCanvas(love.graphics.getWidth() / deep_scale, love.graphics.getHeight() / deep_scale),  -- canvas to be used with a depth field,
-        lighting = love.graphics.newCanvas(love.graphics.getWidth(), love.graphics.getHeight()),  -- when this canvas gets blitted onto next canvas, indermediately: lighting happens
+        pre_lighting = love.graphics.newCanvas(love.graphics.getWidth(), love.graphics.getHeight()),  -- when this canvas gets blitted onto next canvas, indermediately: lighting happens
     }
     canvas.deep:setFilter("nearest")
 
@@ -95,7 +96,7 @@ function love.update(dt)
     -- other systems that don't just take world.processed_chunks as argument
     if config.cb.physics then
         bench:start("physics", Color.LIGHT_GRAY)
-        systems.physics.process(world.processed_chunks, world)
+        systems.physics.process(world)
         bench:finish("physics", false)
     end
 
@@ -106,12 +107,12 @@ function love.update(dt)
 
     -- update the editing system
     if state.get(menu.state) == menu.state.NONE then
-        systems.editing.process(world.processed_chunks, world)
+        systems.editing.process(world)
     end
 
     -- misc system updates
-    systems.controllable.process(world.processed_chunks, world)
-    systems.process_misc_update_systems(world.processed_chunks)
+    systems.controllable.process(world)
+    systems.process_misc_update_systems(world)
 end
 
 ---------------------------------------------------------------------
@@ -120,7 +121,7 @@ function love.draw()
     -- =================================================================
     -- SETUP
     -- =================================================================
-    love.graphics.setCanvas(canvas.lighting)
+    love.graphics.setCanvas(canvas.pre_lighting)
     love.graphics.setShader(nil)
     love.graphics.setColor({0.14, 0.12, 0.24})
     love.graphics.rectangle("fill", 0, 0, WIDTH, HEIGHT)
@@ -130,21 +131,22 @@ function love.draw()
     -- =================================================================
     love.graphics.push()
 
-    systems.camera.process(world.processed_chunks)
+    systems.camera.process(world)
     world:draw(sg.scroll)
 
     -- render chunk border rectangles (visual)
     if config.cb.borders then
-        for _, chunk_key in ipairs(world.processed_chunks) do
+        for _, chunk in ipairs(world.processed_chunks) do
             love.graphics.setColor(Color.CYAN)
-            local cx, cy = commons.unpack(chunk_key)
-            local blit_x = cx * CW * BS
-            local blit_y = cy * CH * BS
+            local blit_x = chunk.x * CW * BS
+            local blit_y = chunk.y * CH * BS
             love.graphics.rectangle("line", blit_x, blit_y, CW * BS, CH * BS)
             love.graphics.setFont(fonts.orbitron[20])
-            love.graphics.print(cx .. ", " .. cy, blit_x + CW * BS / 2, blit_y + CH * BS / 2)
+            love.graphics.print(chunk.x .. ", " .. chunk.y, blit_x + CW * BS / 2, blit_y + CH * BS / 2)
         end
     end
+    love.graphics.setCanvas(canvas.deep)
+    love.graphics.setColor(Color.WHITE)
 
     systems.late_rects.process()
 
@@ -155,18 +157,21 @@ function love.draw()
     systems.process_misc_draw_systems(world.processed_chunks)
 
     -- =================================================================
-    -- LIGHTMAP RENDERING -> canvas.main
+    -- LIGHTMAP -> canvas.main
     -- =================================================================
-    love.graphics.setCanvas(canvas.main)
-    local shader
-    if config.cb.chiaroscuro then
-        shader = config.cb.lighting and shaders.lighting or nil
-    else
-        shader = config.cb.palette and shaders.palette or nil
+    if config.cb.lighting then
+        love.graphics.setCanvas(canvas.main)
+        local shader
+        if config.cb.chiaroscuro then
+            shader = config.cb.lighting and shaders.lighting or nil
+        else
+            shader = config.cb.palette and shaders.palette or nil
+        end
+        love.graphics.setShader(shader)
+        world:prepare_lighting_shader(sg.scroll)  -- sends data to shader including: light texture, offsets
     end
-    love.graphics.setShader(shader)
-    world:prepare_lighting_shader(sg.scroll)  -- sends data to shader including: light texture, offsets
-    love.graphics.draw(canvas.lighting, 0, 0)
+    love.graphics.setCanvas(canvas.main)
+    love.graphics.draw(canvas.pre_lighting, 0, 0)
     love.graphics.setCanvas(nil)
     love.graphics.setShader(nil)
 
@@ -203,7 +208,7 @@ function love.draw()
     love.graphics.setCanvas(nil)
     bench:draw()
     systems.imgui.process(imgui_area)
-    systems.inventory_ui.process(world.processed_chunks)
+    systems.inventory_ui.process(world)
 
     if sg.keys["escape"].clicked and not sg.keys["escape"].consumed then
         love.event.quit()
