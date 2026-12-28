@@ -1,3 +1,5 @@
+local OD = require("src.libs.od")
+
 local config = {
     cb = {  -- CheckBoxes
         hitboxes = false,
@@ -10,9 +12,19 @@ local config = {
         vsync = true,
         chiaroscuro = true,
     },
+    -- cb = OD.new(),
     cm = {  -- CoMboboxes
         palette_index = 2,
     },
 }
+-- config.add("hitboxes", false)
+-- config.add("borders", false)
+-- config.add("palette", true)
+-- config.add("lighting", false)
+-- config.add("physics", true)
+-- config.add("entities", true)
+-- config.add("blocks", true)
+-- config.add("vsync", true)
+-- config.add("chiaroscuro", true)
 
 return config

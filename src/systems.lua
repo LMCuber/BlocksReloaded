@@ -752,20 +752,49 @@ function systems._misc_update.relocate.process(world)
     local chunks = world.processed_chunks
     local n = 0
 
+
+    if sg.buttons[Button.LEFT].clicked then
+        local mx, my = love.mouse.getPosition()
+        local px = mx + sg.scroll.x
+        local py = my + sg.scroll.y
+
+        local e = engine.ecs.create()
+        engine.ecs.add(e,
+            comp.Transform:new(
+            Vec2:new(px, py),
+            Vec2:new(0, 0),
+            1.2)
+        )
+        engine.ecs.add(e, comp.Sprite:from_path("res/images/player_animations/dexter/run.png"))
+        engine.ecs.add(e, comp.Hitbox:new(52, 80))
+        world:attach_entity(e, px, py)
+    end
+
+
     for c = 1, #chunks do
         local ci = chunks[c]
         local ents = world.data[ci.x][ci.y].ents
 
         for e = 1, #ents do
             local e_id = ents[e]
+
+            -- because can delete (relocate) entity from list while iterating,
+            -- which doesn't get reflected in the #ents. We index into nil for
+            -- the next iteration
+            -- TODO: actually fix the problem
+            if e_id == nil then goto continue end
+
             local tr = ecs.comps.Transform[e_id]
 
             local perc_x = ((tr.pos.x / BS) - (ci.x * CW)) / CW
             local perc_y = ((tr.pos.y / BS) - (ci.y * CH)) / CH
             if perc_x < 0 or perc_x >= 1 or perc_y < 0 or perc_y >= 1 then
-                world:relocate_entity(e_id, ci.x, ci.y, tr.pos.x, tr.pos.y)
+                local new_cx, new_cy = world:relocate_entity(e_id, ci.x, ci.y, tr.pos.x, tr.pos.y)
+                -- print("relocated", e_id, "from", ci.x, ci.y, "to", new_cx, new_cy)
                 n = n + 1
             end
+
+            ::continue::
         end
     end
 end

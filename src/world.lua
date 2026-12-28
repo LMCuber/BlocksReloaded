@@ -204,13 +204,13 @@ end
 function World:get(cx, cy, rx, ry)
     local column = self.data[cx]
     local chunk = column and column[cy]
-    return chunk and chunk.bg[self:block_key(rx, ry)]
+    return chunk and chunk.n[self:block_key(rx, ry)]
 end
 
 function World:get_bg(cx, cy, rx, ry)
     local column = self.data[cx]
     local chunk = column and column[cy]
-    return chunk and chunk.n[self:block_key(rx, ry)]
+    return chunk and chunk.bg[self:block_key(rx, ry)]
 end
 
 function World:getc(cx, cy)
@@ -507,7 +507,6 @@ end
 
 function World:attach_entity(ent_id, x, y)
     ci = self:abs_pos_to_chunk(x / BS, y / BS)
-    print("INSIDE", ci)
     if not self.data[ci.x] then self.data[ci.x] = {} end
     -- must make sure it also sets n and bg to empty so they can assume if chunk exists
     -- those attributes exist as well (even though they evaluate to nil)
@@ -738,6 +737,8 @@ function World:relocate_entity(ent_id, og_cx, og_cy, pos_x, pos_y)
     local new_cx = math.floor(pos_x / (BS * CW))
     local new_cy = math.floor(pos_y / (BS * CH))
     table.insert(self.data[new_cx][new_cy].ents, ent_id)
+
+    return new_cx, new_cy
 end
 
 function World:prepare_lighting_shader(scroll)

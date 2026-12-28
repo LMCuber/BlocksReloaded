@@ -54,7 +54,7 @@ function Benchmarker:draw(percent)
     -- end
     times = self.times
 
-    for _, payload in times:entries() do
+    for key, payload in times:entries() do
         if payload.refreshed then
             sum = sum + payload.time
         end

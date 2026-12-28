@@ -87,6 +87,7 @@ function love.update(dt)
     --     love.profiler.reset()
     -- end
 
+
     engine.preupdate()
 
     world:update(dt, sg.scroll)
