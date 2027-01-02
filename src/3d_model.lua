@@ -163,7 +163,8 @@ function Model:load_obj()
                 color = {diffuse[1], diffuse[2], diffuse[3], 1.0}
             end
 
-            -- normal and texture information is stored in the faces. But we GPU doesn't know what a face is so we need to give that data
+            -- normal and texture information is stored in the faces. But we GPU doesn't
+            -- know what a face is so we need to give that data
             -- to the vertices themselves. (vertices will have duplicate attributes)
 
             local vert_count = 0

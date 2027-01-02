@@ -5,7 +5,7 @@ local commons = require("src.libs.commons")
 local Vec2 = require("src.libs.vec2")
 --
 local comp = require("src.components")
-local animlib = require("src.animation")
+local animlib = require("src.animlib")
 local Color = require("src.color")
 local fonts = require("src.fonts")
 local blocks = require("src.blocks")
@@ -67,20 +67,6 @@ local systems = {
         relocate = {},
         timer = {}
     },
-    singletons = {},
-    physics = {},
-    editing = {},
-
-    -- draw step systems
-    _misc_draw = {
-    },
-    render = {},
-    imgui = {},
-    camera = {},
-    controllable = {},
-    late_rects = {},
-    inventory_ui = {},
-
 }
 local sg = systems._singletons
 
@@ -110,7 +96,7 @@ end
 
 function systems.process_misc_update_systems(world)
     for _, system in pairs(systems._misc_update) do
-        system.process(world)
+        system(world)
     end
 end
 
@@ -118,13 +104,13 @@ function systems.process_misc_draw_systems(chunks)
     do return end
 
     for _, system in pairs(systems._misc_draw) do
-        system.process(world)
+        system(world)
     end
 end
 
 -------------------------------------------------
 
-function systems._misc_update.timer.process(world)
+function systems._misc_update.timer(world)
     do return end
 
     for _, entry in ipairs(ecs.get_components(chunks, comp.Timer)) do
@@ -136,7 +122,7 @@ function systems._misc_update.timer.process(world)
     end
 end
 
-function systems.imgui.process(imgui_area)
+function systems.imgui(imgui_area)
     imgui.begin("Settings", commons.unpack(imgui_area))
 
     imgui.setNextFont(fonts.orbitron)
@@ -148,13 +134,14 @@ function systems.imgui.process(imgui_area)
     imgui.hbar()
 
     -- create an imgui checkbox per config item
-    for name, _ in pairs(config.cb) do
-        if not ({vsync = 0})[name] then
+    for name, _ in config.cb:entries() do
+        -- exclude the vsync
+        if not ({vsync = true})[name] then
             imgui.checkbox(name, config.cb, name)
         end
     end
 
-    -- checkboxes that need execution on click
+    -- checkboxes that need execution on click (special ettention)
     if imgui.checkbox("VSync", config.cb, "vsync") then
         love.window.setVSync(config.cb.vsync)
     end
@@ -164,124 +151,65 @@ function systems.imgui.process(imgui_area)
         palettes:send(shaders.palette, palettes.list[config.cm.palette_index])
     end
 
+    -- cleanup
     imgui.end_()
 end
 
-function systems.render.process(world)
+function systems.render(world)
     local chunks = world.processed_chunks
     local num_rendered = 0
     local num_updated = 0
 
+    local scroll = sg.scroll
+    local CPX = CW * BS
+    local CPY = CH * BS
+
+    -- caching
+    local g = love.graphics
+    local aget = animlib.get
+    g.setColor(1, 1, 1, 1)
+    local width, height = config.width, config.height
+
     for c = 1, #chunks do
-        local ci = chunks[c]
-        local ents = world.data[ci.x][ci.y].ents
+        local chunk = chunks[c]
+
+        local ents = chunk.ents
 
         for e = 1, #ents do
             local e_id = ents[e]
             local tr = ecs.comps.Transform[e_id]
             local spr = ecs.comps.Sprite[e_id]
+            local hitbox = ecs.comps.Hitbox[e_id]
 
-            if not tr or not spr then goto continue end
+            -- if not tr or not spr then goto continue end
+            if not tr or not spr or not hitbox then goto continue end
 
-            local has_anim = false
             local img_w, img_h, anim_data, quad
-
-            if spr.has_anim then
-                anim_data = animlib.get(spr.anim_skin, spr.anim_mode)
-                -- animate the sprite
-                spr.anim = spr.anim + anim_data.speed * _G.dt
-                if spr.anim > anim_data.frames + 1 then
-                    spr.anim = 1
-                end
-                quad = anim_data.quads[math.floor(spr.anim)]
-                _, _, img_w, img_h = quad:getViewport()
-                img_w = img_w * S
-                img_h = img_h * S
-                has_anim = true
-            else
-                img_w, img_h = spr.img:getDimensions()
-                -- don't forget to multiply pixel sizes by the scale factor!!
-                img_w, img_h = img_w * S, img_h * S
-            end
-
-            -- chunk text
-            love.graphics.setColor(Color.ORANGE)
+            local anim_data = aget(spr.anim_skin, spr.anim_mode)
+            -- animate the sprite
+            -- spr.anim = spr.anim + anim_data.speed * _G.dt
+            -- if spr.anim > anim_data.frames + 1 then
+            --     spr.anim = 1
+            -- end
+            local entry = anim_data.quads[math.floor(spr.anim)]
+            quad, img_w, img_h = entry.quad, entry.w, entry.h
 
             -- rendering location
-            -- local hitbox = ecs.try_component(ent_id, comp.Hitbox)
-            local hitbox = ecs.comps.Hitbox[e_id]
-            if hitbox then
-                -- important check. we can't rely on race conditions between system updates
-                if hitbox.is_dynamic then
-                    goto continue
-                end
-
                 -- center the image to the center of the hitbox
-                local draw_x = math.floor(tr.pos.x - (img_w - hitbox.w) / 2)
-                local draw_y = math.floor(tr.pos.y - (img_h - hitbox.h) / 2) + (has_anim and anim_data.offset or 0)
-                local vp_x = draw_x - sg.scroll.x
-                local vp_y = draw_y - sg.scroll.y
+                local draw_x = tr.pos.x
+                local draw_y = tr.pos.y
 
-                -- check if the image is even on the viewport
-                if (vp_x + img_w < 0 or vp_x > WIDTH or vp_y + img_h < 0 or vp_y > HEIGHT) then
-                    goto norender
-                end
-
-                -- render the image
-                love.graphics.setColor(1, 1, 1)
-
-                -- animation needs different render parameters
-                if has_anim then
-                    -- render portion of animation given quad offset
-                    love.graphics.draw(
-                        anim_data.sprs,
-                        quad,
-                        draw_x + (tr.direc == -1 and img_w or 0),
-                        draw_y, 0,
-                        (tr.direc == -1 and -1 or 1) * S,
-                        S
-                    )
-                else
-                    -- no animation; render simple image
-                    love.graphics.draw(
-                        spr.img,
-                        draw_x + (tr.direc == -1 and img_w or 0),
-                        draw_y, 0,
-                        (tr.direc == -1 and -1 or 1) * S,
-                        S
-                    )
-                end
-
-                if config.cb.hitboxes then
-                    -- hitbox
-                    love.graphics.setColor(Color.ORANGE)
-                    love.graphics.rectangle("line", tr.pos.x, tr.pos.y, hitbox.w, hitbox.h)
-                    love.graphics.setFont(fonts.orbitron[12])
-                    love.graphics.print(hitbox.w .. "x" .. hitbox.h, tr.pos.x, tr.pos.y - 20)
-
-                    -- image render location rectangle
-                    love.graphics.setColor(Color.LIME)
-                    love.graphics.rectangle("line", draw_x, draw_y, img_w, img_h)
-                    love.graphics.setFont(fonts.orbitron[12])
-                    love.graphics.print(img_w .. "x" .. img_h, tr.pos.x, tr.pos.y - 40)
-
-                    -- chunk
-                    love.graphics.setFont(fonts.orbitron[12])
-                    love.graphics.setColor(Color.CYAN)
-                    love.graphics.print(ci.x .. ", " .. ci.y, tr.pos.x, tr.pos.y - 60)
-
-                    -- other debug information
-                    -- local ctrl = ecs.try_component(ent_id, comp.Controllable)
-                    -- if ctrl then
-                    --     if ctrl.grounded then
-                    --         love.graphics.setColor(Color.ORANGE)
-                    --     end
-                    -- end
-                    love.graphics.setColor(Color.WHITE)
-                end
-            else 
-            error("Transform + Render also needs Hitbox") 
-            end
+                g.draw(
+                    anim_data.sprs,
+                    quad,
+                    draw_x,
+                    draw_y,
+                    0,
+                    S * tr.direc,
+                    S,
+                    img_w / 2,
+                    img_h / 2
+                )
 
             num_rendered = num_rendered + 1
 
@@ -292,16 +220,20 @@ function systems.render.process(world)
         end
     end
 
+    systems.renderStats(world)
+
     return num_rendered, num_updated
 end
 
-function systems.physics.process(world)
-    local debug_rects = {}
-
+function systems.renderStats(world)
     local chunks = world.processed_chunks
+
+    local aget = animlib.get
+    local g = love.graphics
+
     for c = 1, #chunks do
-        local ci = chunks[c]
-        local ents = world.data[ci.x][ci.y].ents
+        local chunk = chunks[c]
+        local ents = chunk.ents
 
         for e = 1, #ents do
             local e_id = ents[e]
@@ -311,40 +243,108 @@ function systems.physics.process(world)
 
             if not tr or not spr or not hitbox then goto continue end
 
-            if hitbox.is_dynamic then
-                local anim_data = animlib.get(spr.anim_skin, spr.anim_mode)
-                local _, _, w, h = anim_data.quads[math.floor(spr.anim)]:getViewport()
-                hitbox.w, hitbox.h = w * S, h * S
-                hitbox.is_dynamic = false
+            if config.cb.hitboxes then
+                local draw_x = math.floor(tr.pos.x)
+                local draw_y = math.floor(tr.pos.y)
+
+                local anim_data = aget(spr.anim_skin, spr.anim_mode)
+                local entry = anim_data.quads[math.floor(spr.anim)]
+                _, img_w, img_h = entry.quad, entry.w, entry.h
+                local img_w, img_h = img_w * S, img_h * S
+
+                -- hitbox
+                g.setColor(Color.ORANGE)
+                g.rectangle("line", tr.pos.x - hitbox.w / 2, tr.pos.y - hitbox.h / 2, hitbox.w, hitbox.h)
+                g.setFont(fonts.orbitron[12])
+                g.print(hitbox.w .. "x" .. hitbox.h, tr.pos.x - 24, tr.pos.y - hitbox.h / 2 - 22)
+
+                -- image render location rectangle
+                g.setColor(Color.LIME)
+                g.rectangle("line", draw_x - img_w / 2, draw_y - img_h / 2, img_w, img_h)
+                g.setFont(fonts.orbitron[12])
+                g.print(img_w .. "x" .. img_h, tr.pos.x - 24, tr.pos.y - hitbox.h / 2 - 40)
+
+                -- position vector itself as a red point
+                g.setColor(1, 0, 0, 1)
+                g.circle("fill", tr.pos.x, tr.pos.y, 3)
+                g.setColor(1, 1, 1, 1)
+
+                -- chunk
+                g.setFont(fonts.orbitron[12])
+                g.setColor(Color.CYAN)
+                g.print(chunk.cx .. ", " .. chunk.cx, tr.pos.x - 24, tr.pos.y - hitbox.h / 2 - 58)
+
+                -- other debug information
+                -- local ctrl = ecs.try_component(ent_id, comp.Controllable)
+                -- if ctrl then
+                --     if ctrl.grounded then
+                --         love.graphics.setColor(Color.ORANGE)
+                --     end
+                -- end
+                g.setColor(Color.WHITE)
             end
+
+            ::continue::
+        end
+    end
+end
+
+function systems.physics(world)
+    local function _depr_check_collision(x1, y1, h1, x2, y2, h2)
+        return (x1 + h1.w / 2 > x2 - h2.w / 2 and x2 + h2.w / 2 > x1 - h1.w / 2)
+            and (y1 + h1.h / 2 > y2 - h2.h / 2 and y2 + h2.h / 2 > y1 - h1.h / 2)
+    end
+
+    local function check_collision()
+        
+    end
+
+    ---
+
+    local chunks = world.processed_chunks
+    local bh = blocks.HITBOX
+
+    for c = 1, #chunks do
+        local ents = chunks[c].ents
+
+        for e = 1, #ents do
+            local e_id = ents[e]
+            local tr = ecs.comps.Transform[e_id]
+            local hitbox = ecs.comps.Hitbox[e_id]
+
+            if not tr or not hitbox then goto continue end
+
+            -- !! only check the perpendicular plane to movement for collisions
+            -- (so a row when falling and a column when moving right)
 
             -- --- Y-COLLISION ---
             tr.vel.y = tr.vel.y + tr.gravity * _G.dt
             tr.pos.y = tr.pos.y + tr.vel.y * _G.dt
 
             -- calculate tile boundaries
-            local min_tx = math.floor(tr.pos.x / BS)
-            local max_tx = math.floor((tr.pos.x + hitbox.w - 1) / BS)
-            local min_ty = math.floor(tr.pos.y / BS)
-            local max_ty = math.floor((tr.pos.y + hitbox.h - 1) / BS)
+            local ty
+            if tr.vel.y > 0 then
+                ty = math.ceil((tr.pos.y + hitbox.h / 2) / BS) - 1
+            else
+                ty = math.floor((tr.pos.y - hitbox.h / 2) / BS)
+            end
+            local min_tx = math.floor((tr.pos.x - hitbox.w / 2) / BS)
+            local max_tx = math.ceil((tr.pos.x + hitbox.w / 2) / BS) - 1
 
-            for ty = min_ty, max_ty do
-                for tx = min_tx, max_tx do
-                    local tile_id = world:abs_pos_to_tile(tx, ty)
-                    local name = blocks.name[tile_id]
+            for tx = min_tx, max_tx do
+                local tile_id = world:abs_pos_to_tile(tx, ty)
+                local name = blocks.name[tile_id]
 
-                    if name and nbwand(name, BF.WALKABLE) then
-                        local bx, by = tx * BS, ty * BS
-
-                        if hitbox:aabb(tr.pos.x, tr.pos.y, blocks.HITBOX, bx, by) then
-                            table.insert(sg.late_rects, {bx, by, BS, BS, Color.PURPLE})
-                            if tr.vel.y > 0 then
-                                tr.pos.y = by - hitbox.h
-                            else
-                                tr.pos.y = by + BS
-                            end
-                            tr.vel.y = 0
+                if name and nbwand(name, BF.WALKABLE) then
+                    local bx, by = (tx + 0) * BS, (ty + 0) * BS
+                    if tr.vel.y ~= 0 then
+                        if tr.vel.y > 0 then
+                            tr.pos.y = by - hitbox.h / 2
+                        else
+                            tr.pos.y = by + bh.h + hitbox.h / 2
                         end
+                        tr.vel.y = 0
+                        break
                     end
                 end
             end
@@ -353,26 +353,29 @@ function systems.physics.process(world)
             tr.pos.x = tr.pos.x + tr.vel.x * _G.dt
 
             -- (recalculate tile boundaries)
-            min_tx = math.floor(tr.pos.x / BS)
-            max_tx = math.floor((tr.pos.x + hitbox.w - 1) / BS)
-            min_ty = math.floor(tr.pos.y / BS)
-            max_ty = math.floor((tr.pos.y + hitbox.h - 1) / BS)
+            local tx
+            if tr.vel.x > 0 then
+                tx = math.ceil((tr.pos.x + hitbox.w / 2) / BS) - 1
+            else
+                tx = math.floor((tr.pos.x - hitbox.w / 2) / BS)
+            end
+            local min_ty = math.floor((tr.pos.y - hitbox.h / 2) / BS)
+            local max_ty = math.ceil((tr.pos.y + hitbox.h / 2) / BS) - 1
 
             for ty = min_ty, max_ty do
-                for tx = min_tx, max_tx do
-                    local tile_id = world:abs_pos_to_tile(tx, ty)
-                    local name = blocks.name[tile_id]
+                local tile_id = world:abs_pos_to_tile(tx, ty)
+                local name = blocks.name[tile_id]
 
-                    if name and nbwand(name, BF.WALKABLE) then
-                        local bx, by = tx * BS, ty * BS
-                        if hitbox:aabb(tr.pos.x, tr.pos.y, blocks.HITBOX, bx, by) then
-                            table.insert(sg.late_rects, {bx, by, BS, BS, Color.PURPLE})
-                            if tr.vel.x > 0 then
-                                tr.pos.x = bx - hitbox.w
-                            else
-                                tr.pos.x = bx + BS
-                            end
+                if name and nbwand(name, BF.WALKABLE) then
+                    local bx, by = (tx + 0.0) * BS, (ty + 0.0) * BS
+
+                    if tr.vel.x ~= 0 then
+                        if tr.vel.x > 0 then
+                            tr.pos.x = bx - hitbox.w / 2
+                        else
+                            tr.pos.x = bx + bh.w + hitbox.w / 2
                         end
+                        break
                     end
                 end
             end
@@ -380,15 +383,12 @@ function systems.physics.process(world)
             ::continue::
         end
     end
-
-    return debug_rects
 end
 
-function systems.camera.process(world)
+function systems.camera(world)
     local chunks = world.processed_chunks
     for c = 1, #chunks do
-        local ci = chunks[c]
-        local ents = world.data[ci.x][ci.y].ents
+        local ents = chunks[c].ents
 
         for e = 1, #ents do
             local e_id = ents[e]
@@ -409,11 +409,10 @@ function systems.camera.process(world)
     end
 end
 
-function systems.controllable.process(world)
+function systems.controllable(world)
     local chunks = world.processed_chunks
     for c = 1, #chunks do
-        local ci = chunks[c]
-        local ents = world.data[ci.x][ci.y].ents
+        local ents = chunks[c].ents
 
         for e = 1, #ents do
             local e_id = ents[e]
@@ -503,7 +502,7 @@ function systems.controllable.process(world)
     end
 end
 
-function systems.inventory_ui.process(world)
+function systems.inventory_ui(world)
     local chunks = world.processed_chunks
 
     local inv_batch = love.graphics.newSpriteBatch(blocks.sprs, 64)
@@ -514,8 +513,7 @@ function systems.inventory_ui.process(world)
     local lw = 1  -- line width
 
     for c = 1, #chunks do
-        local ci = chunks[c]
-        local ents = world.data[ci.x][ci.y].ents
+        local ents = chunks[c].ents
 
         for e = 1, #ents do
             local e_id = ents[e]
@@ -561,14 +559,13 @@ function systems.inventory_ui.process(world)
     love.graphics.draw(inv_batch)
 end
 
-function systems.editing.process(world)
+function systems.editing(world)
     local Intent = comp.Intent
 
-    -- !!! controllable + inventory *semantically* means that the entity can edit (might be subject to change)
+    -- !!! controllable + inventory *semantically* means that the entity can edit (is be subject to change)
     local chunks = world.processed_chunks
     for c = 1, #chunks do
-        local ci = chunks[c]
-        local ents = world.data[ci.x][ci.y].ents
+        local ents = chunks[c].ents
 
         for e = 1, #ents do
             local e_id = ents[e]
@@ -585,7 +582,7 @@ function systems.editing.process(world)
             -- visual block hover rectanglem
             local rect_x = (cx * CW + rx - 1) * BS  -- bc 1-based indexing
             local rect_y = (cy * CH + ry - 1) * BS
-            table.insert(sg.late_rects, {rect_x, rect_y, BS, BS, Color.ORANGE})
+            -- table.insert(sg.late_rects, {rect_x, rect_y, BS, BS, Color.ORANGE})
 
             -- check right click causing some 'interaction'
             if sg.buttons[Button.RIGHT].clicked then
@@ -597,7 +594,7 @@ function systems.editing.process(world)
             end
 
             -- check which action is triggered by clicking mouse
-            if sg.buttons[Button.LEFT].clicked and not sg.buttons[Button.LEFT].consumed then
+            if false and sg.buttons[Button.LEFT].clicked and not sg.buttons[Button.LEFT].consumed then
                 if current == nil or bwand(current, BF.EMPTY) then
                     ctrl.intent = Intent.PLACE
                 else
@@ -630,17 +627,17 @@ function systems.editing.process(world)
                     local xvel = math.cos(angle) * m
                     local yvel = math.sin(angle) * m
 
-                    ecs.create_entity(
-                        cx, cy,
-                        comp.Transform:new(
-                            Vec2:new(tr.pos.x + hitbox.w / 2 - 6, tr.pos.y + hitbox.h / 2 - 6),
-                            Vec2:new(xvel, yvel),
-                            0.2
-                        ),
-                        comp.Sprite:from_path("res/images/bullet.png", false),
-                        comp.Hitbox:new(12, 12),
-                        comp.Timer:new(1)
-                    )
+                    -- ecs.create_entity(
+                    --     cx, cy,
+                    --     comp.Transform:new(
+                    --         Vec2:new(tr.pos.x + hitbox.w / 2 - 6, tr.pos.y + hitbox.h / 2 - 6),
+                    --         Vec2:new(xvel, yvel),
+                    --         0.2
+                    --     ),
+                    --     comp.Sprite:from_path("res/images/bullet.png", false),
+                    --     comp.Hitbox:new(12, 12),
+                    --     comp.Timer:new(1)
+                    -- )
                 end
 
                 sg.buttons[Button.LEFT].consumed = true
@@ -664,7 +661,7 @@ end
 -- If there is an event, the buffer gets set to 1 before this function is called.
 -- `process` uses the buffer value as current, BUT erases it (so next iteration uses an empty buffer as their current value)
 -- must be called FIRST in main loop
-function systems.singletons.process(dead_zone)
+function systems.singletons(dead_zone)
     -- get mouse position
     local _x, _y = love.mouse.getPosition()
     sg.mouse = {x = _x, y = _y}
@@ -730,9 +727,7 @@ function systems.singletons.process(dead_zone)
     sg.mouse_rel.buffer_y = 0
 end
 
-function systems.late_rects.process()
-    do return end
-
+function systems.late_rects()
     -- draw all the late rects to the screen
     if config.cb.hitboxes then
         for _, rect in ipairs(sg.late_rects) do
@@ -748,32 +743,34 @@ function systems.late_rects.process()
 end
 
 local relocates = {}
-function systems._misc_update.relocate.process(world)
+function systems._misc_update.relocate(world)
     local chunks = world.processed_chunks
     local n = 0
 
-
+    -- !debug
     if sg.buttons[Button.LEFT].clicked then
-        local mx, my = love.mouse.getPosition()
-        local px = mx + sg.scroll.x
-        local py = my + sg.scroll.y
+        for i = 1, 1000 do
+            local mx, my = love.mouse.getPosition()
+            local o = 800
+            local px = mx + sg.scroll.x + (love.math.random() - 0.5) * o
+            local py = my + sg.scroll.y + (love.math.random() - 0.5) * 0
 
-        local e = engine.ecs.create()
-        engine.ecs.add(e,
-            comp.Transform:new(
-            Vec2:new(px, py),
-            Vec2:new(0, 0),
-            1.2)
-        )
-        engine.ecs.add(e, comp.Sprite:from_path("res/images/player_animations/dexter/run.png"))
-        engine.ecs.add(e, comp.Hitbox:new(52, 80))
-        world:attach_entity(e, px, py)
+            local e = engine.ecs.create()
+            engine.ecs.add(e,
+                comp.Transform:new(
+                Vec2:new(px, py),
+                Vec2:new(0, 0),
+                1.2)
+            )
+            engine.ecs.add(e, comp.Sprite:from_name("dexter", "run"))
+            engine.ecs.add(e, comp.Hitbox:new(52, 80))
+            world:attach_entity(e, px, py)
+        end
     end
 
-
     for c = 1, #chunks do
-        local ci = chunks[c]
-        local ents = world.data[ci.x][ci.y].ents
+        local chunk = chunks[c]
+        local ents = chunk.ents
 
         for e = 1, #ents do
             local e_id = ents[e]
@@ -786,11 +783,10 @@ function systems._misc_update.relocate.process(world)
 
             local tr = ecs.comps.Transform[e_id]
 
-            local perc_x = ((tr.pos.x / BS) - (ci.x * CW)) / CW
-            local perc_y = ((tr.pos.y / BS) - (ci.y * CH)) / CH
+            local perc_x = ((tr.pos.x / BS) - (chunk.cx * CW)) / CW
+            local perc_y = ((tr.pos.y / BS) - (chunk.cy * CH)) / CH
             if perc_x < 0 or perc_x >= 1 or perc_y < 0 or perc_y >= 1 then
-                local new_cx, new_cy = world:relocate_entity(e_id, ci.x, ci.y, tr.pos.x, tr.pos.y)
-                -- print("relocated", e_id, "from", ci.x, ci.y, "to", new_cx, new_cy)
+                local new_cx, new_cy = world:relocate_entity(e_id, chunk.cx, chunk.cy, tr.pos.x, tr.pos.y)
                 n = n + 1
             end
 

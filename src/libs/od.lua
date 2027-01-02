@@ -1,12 +1,21 @@
+local TOMBSTONE = {} -- unique sentinel; never collides with user values or `false`
+
 local OrderPreservingDict = {}
-OrderPreservingDict.__index = OrderPreservingDict
+
+OrderPreservingDict.__index = function(self, key)
+  local method = OrderPreservingDict[key]
+  if method ~= nil then
+    return method
+  end
+  return self:get(key)
+end
 
 function OrderPreservingDict.new(opts)
   opts = opts or {}
   return setmetatable({
-    _keys = {},       -- array of keys in insertion order (false = tombstone)
-    _items = {},      -- parallel array of entries (false = tombstone)
-    _index = {},      -- key -> slot index in _keys / _items
+    _keys = {},          -- array of keys in insertion order (TOMBSTONE = deleted)
+    _items = {},         -- parallel array of entries (TOMBSTONE = deleted)
+    _index = {},         -- key -> slot index in _keys / _items
     _alive = 0,
     _tombstones = 0,
     _compact_ratio = opts.compact_ratio or 0.5,
@@ -15,7 +24,7 @@ end
 
 -- Add a new entry under `key`. Returns false, "duplicate" if already present.
 function OrderPreservingDict:add(key, entry)
-  if key == nil then
+  if key == nil or key == TOMBSTONE then
     return false, "missing_key"
   end
   if self._index[key] ~= nil then
@@ -32,7 +41,7 @@ end
 
 -- Insert if new, or replace the entry in place while preserving its position.
 function OrderPreservingDict:upsert(key, entry)
-  if key == nil then
+  if key == nil or key == TOMBSTONE then
     return false, "missing_key"
   end
 
@@ -57,7 +66,10 @@ function OrderPreservingDict:get(key)
     return nil
   end
   local entry = self._items[idx]
-  return entry or nil
+  if entry == TOMBSTONE then
+    return nil
+  end
+  return entry
 end
 
 -- O(1) field lookup on a table entry
@@ -91,7 +103,7 @@ function OrderPreservingDict:rename(old_key, new_key)
   if old_key == new_key then
     return true
   end
-  if new_key == nil then
+  if new_key == nil or new_key == TOMBSTONE then
     return false, "missing_key"
   end
   local idx = self._index[old_key]
@@ -115,13 +127,14 @@ function OrderPreservingDict:remove(key)
     return false
   end
 
-  self._keys[idx] = false
-  self._items[idx] = false
+  self._keys[idx] = TOMBSTONE
+  self._items[idx] = TOMBSTONE
   self._index[key] = nil
   self._alive = self._alive - 1
   self._tombstones = self._tombstones + 1
 
-  if #self._keys > 16 and self._tombstones / #self._keys >= self._compact_ratio then
+  local n = #self._keys
+  if n > 16 and (self._tombstones / n) >= self._compact_ratio then
     self:compact()
   end
   return true
@@ -135,7 +148,7 @@ function OrderPreservingDict:compact()
 
   for i = 1, #self._keys do
     local key = self._keys[i]
-    if key then
+    if key ~= TOMBSTONE then
       local idx = #next_keys + 1
       next_keys[idx] = key
       next_items[idx] = self._items[i]
@@ -150,21 +163,18 @@ function OrderPreservingDict:compact()
   self._tombstones = 0
 end
 
--- Stable iterator in insertion order: for i, key, entry in dict:entries() do
+-- Stable iterator in insertion order: for key, entry in dict:entries() do
 function OrderPreservingDict:entries()
   local keys = self._keys
   local items = self._items
   local n = #keys
   local i = 0
-  local out_i = 0
 
   return function()
     while i < n do
       i = i + 1
       local key = keys[i]
-      if key then
-        out_i = out_i + 1
-        -- return out_i, key, items[i]
+      if key ~= TOMBSTONE then
         return key, items[i]
       end
     end

@@ -1,30 +1,21 @@
 local OD = require("src.libs.od")
 
 local config = {
-    cb = {  -- CheckBoxes
-        hitboxes = false,
-        borders = false,
-        palette = true,
-        lighting = false,
-        physics = true,
-        entities = true,
-        blocks = true,
-        vsync = true,
-        chiaroscuro = true,
-    },
-    -- cb = OD.new(),
-    cm = {  -- CoMboboxes
-        palette_index = 2,
-    },
+    cb = OD.new(),  -- checks
+    cm = OD.new(),  -- combos
 }
--- config.add("hitboxes", false)
--- config.add("borders", false)
--- config.add("palette", true)
--- config.add("lighting", false)
--- config.add("physics", true)
--- config.add("entities", true)
--- config.add("blocks", true)
--- config.add("vsync", true)
--- config.add("chiaroscuro", true)
+config.cb:add("hitboxes", false)
+config.cb:add("borders", false)
+config.cb:add("palette", false)
+config.cb:add("lighting", false)
+config.cb:add("physics", true)
+config.cb:add("entities", true)
+config.cb:add("blocks", true)
+config.cb:add("vsync", false)
+config.cb:add("chiaroscuro", false)
+
+config.cm:add("palette_index", 2)
+
+config.width, config.height = love.graphics.getDimensions()
 
 return config

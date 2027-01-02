@@ -1,6 +1,7 @@
 local Vec2 = require("src.libs.vec2")
 local engine = require("src.libs.engine")
 local ecs = engine.ecs
+local animlib = require("src.animlib")
 
 local comp = {}
 
@@ -90,21 +91,13 @@ comp.Sprite = {}
 comp.Sprite.__index = comp.Sprite
 comp.Sprite._name = "Sprite"
 
-function comp.Sprite:from_path(path, has_anim)
+function comp.Sprite:from_name(skin, mode)
     local obj = setmetatable({}, self)
 
-    obj.path = path
-    obj.anim_skin, obj.anim_mode = path:match(".*/(.-)/(.-)%.png$")
-    obj.img = love.graphics.newImage(path)
-    obj.img:setFilter("nearest", "nearest")
-
+    obj.anim_skin = skin
+    obj.anim_mode = mode
+    obj.img = animlib.get(skin, mode)
     obj.anim = 1
-
-    if has_anim == nil then
-        obj.has_anim = true
-    else
-        obj.has_anim = has_anim
-    end
 
     return obj
 end
@@ -119,21 +112,11 @@ function comp.Hitbox:new(w, h)
     return setmetatable({
         w = w,
         h = h,
-        is_dynamic = false
     }, self)
 end
 
 function comp.Hitbox:dynamic()
-    return setmetatable({
-        is_dynamic = true
-    }, self)
-end
-
-function comp.Hitbox:aabb(x, y, other, ox, oy)
-    return x < ox + other.w and
-           x + self.w > ox and
-           y < oy + other.h and
-           y + self.h > oy
+    return setmetatable({}, self)
 end
 
 function comp.Hitbox:__tostring()

@@ -10,6 +10,8 @@ local yaml = require("src.libs.yaml")
 local config = require("src.config")
 local shaders = require("src.shaders")
 local ffi = require("ffi")
+local clear = require("table.clear")
+local bit = require("bit")
 
 -- constants
 local VIEW_PADDING = MAX_LIGHT + 1
@@ -49,6 +51,9 @@ function World:new()
     obj.x_seed = 1.2
     obj.y_seed = 2.4
     obj.processed_chunks = {}
+    obj.last_cx = nil
+    obj.last_cy = nil
+    obj.last_chunk = nil
 
     obj:load_structures()
 
@@ -112,7 +117,7 @@ end
 
 function World:generate_chunk(cx, cy)
     -- initialize chunks
-    local chunk = {n = {}, bg = {}, ents = {}}
+    local chunk = {cx = cx, cy = cy, n = {}, bg = {}, ents = {}}
     if not self.data[cx] then
         self.data[cx] = {[cy] = chunk}
     elseif not self.data[cx][cy] then
@@ -185,7 +190,6 @@ function World:generate_chunk(cx, cy)
     end
 
     chunk = self:modify_chunk(cx, cy)
-    -- chunk = self.data[cx][cy]
 
     return chunk
 end
@@ -447,20 +451,28 @@ function World:abs_pos_to_chunk(block_x, block_y)
     return Vec2:new(cx, cy)
 end
 
+local band = bit.band
+
 function World:abs_pos_to_tile(block_x, block_y, dont_create_if_empty)
     local cx = math.floor(block_x / CW)
     local cy = math.floor(block_y / CH)
-    local chunk = self:getc(cx, cy)
-    if not chunk and not dont_create_if_empty then
-        chunk = self:generate_chunk(cx, cy)
+
+    local chunk = self.last_chunk
+    if not chunk or cx ~= self.last_cx or cy ~= self.last_cy then
+        chunk = self:getc(cx, cy)
+        if not chunk and not dont_create_if_empty then
+            chunk = self:generate_chunk(cx, cy)
+        end
+        self.last_chunk = chunk
+        self.last_cx = cx
+        self.last_cy = cy
     end
-    local rx = (block_x % CW) + 1
-    local ry = (block_y % CH) + 1
-    local bk = self:block_key(rx, ry)
-    if chunk ~= nil then
-        return chunk.n[bk] or nil
-    end
-    return nil
+
+    if not chunk then return nil end
+
+    local rx = band(block_x, CW - 1) + 1
+    local ry = band(block_y, CH - 1) + 1
+    return chunk.n[self:block_key(rx, ry)]
 end
 
 function World:abs_pos_to_bg_tile(block_x, block_y, dont_create_if_empty)
@@ -506,16 +518,17 @@ function World:break_(cx, cy, rx, ry)
 end
 
 function World:attach_entity(ent_id, x, y)
-    ci = self:abs_pos_to_chunk(x / BS, y / BS)
+    local ci = self:abs_pos_to_chunk(x / BS, y / BS)
     if not self.data[ci.x] then self.data[ci.x] = {} end
     -- must make sure it also sets n and bg to empty so they can assume if chunk exists
     -- those attributes exist as well (even though they evaluate to nil)
-    if not self.data[ci.x][ci.y] then self.data[ci.x][ci.y] = {n = {}, bg = {}, ents = {}} end
+    if not self.data[ci.x][ci.y] then self.data[ci.x][ci.y] = {cx = ci.x, cy = ci.y, n = {}, bg = {}, ents = {}} end
     table.insert(self.data[ci.x][ci.y].ents, ent_id)
 end
 
 function World:update(dt, scroll)
     self:set_processed_chunks(scroll)
+    
     self.light_dirty = true
     if config.cb.lighting and self.light_dirty then
         bench:start("lighting", Color.YELLOW)
@@ -529,7 +542,7 @@ function World:update(dt, scroll)
 end
 
 function World:set_processed_chunks(scroll)
-    self.processed_chunks = {}
+    clear(self.processed_chunks)
 
     -- determine bounds
     local min_x = math.floor(scroll.x / BS) - VIEW_PADDING
@@ -537,18 +550,31 @@ function World:set_processed_chunks(scroll)
     local min_y = math.floor(scroll.y / BS) - VIEW_PADDING
     local max_y = math.floor((scroll.y + HEIGHT) / BS) + VIEW_PADDING
 
-    -- save the topleft and bottomright chunks
-    local chunk_topleft = self:abs_pos_to_chunk(min_x, min_y)
-    local chunk_bottomright = self:abs_pos_to_chunk(max_x, max_y)
+    -- calculate the topleft and bottomright chunks
+    local min_cx = math.floor(min_x     / CW)
+    local max_cx = math.floor(max_x / CW)
+    local min_cy = math.floor(min_y / CH)
+    local max_cy = math.floor(max_y / CH)
+
+    local CPX = CW * BS
+    local CPY = CH * BS
 
     -- get the intermediate chunks
     local safeabs_y = 1
-    for y = chunk_topleft.y - safeabs_y, chunk_bottomright.y + safeabs_y do
-        for x = chunk_topleft.x - safeabs_y, chunk_bottomright.x + safeabs_y do
-            table.insert(self.processed_chunks, Vec2:new(x, y))
+    local n = 0
+    for y = min_cy - safeabs_y, max_cy + safeabs_y do
+        for x = min_cx - safeabs_y, max_cx + safeabs_y do
             local chunk = self.data[x] and self.data[x][y]
-            if not chunk or #chunk.n == 0 then
-                self:generate_chunk(x, y)
+
+            -- check if the chunk is visible from camera (with a slight margin)
+            local cpx, cpy = x * CPX - scroll.x, y * CPY - scroll.y
+            if cpx < config.width + 40 and cpx + CPX > -40 and cpy < config.height + 40 and cpy + CPY > -40 then
+                n = n + 1
+
+                if not chunk or #chunk.n == 0 then  -- because chunk might have entity data but no block data yet
+                    chunk = self:generate_chunk(x, y)
+                end
+                self.processed_chunks[n] = chunk
             end
         end
     end
@@ -826,7 +852,17 @@ function World:draw(scroll)
                 if tile ~= nil then
                     local name = block_name[tile]
                     if name ~= "air" then
-                        batch:add(quads[tile], screen_x, screen_y, 0, S, S)
+                        -- if name == "soil_f" then
+                        --     love.graphics.setColor(0, 0.8, 0, 1)
+                        -- elseif name == "dirt_f" then
+                        --     love.graphics.setColor(0.7, 0.5, 0, 1)
+                        -- else
+                            batch:add(quads[tile], screen_x, screen_y, 0, S, S)
+                        -- end
+                        -- else
+                            -- love.graphics.setColor(0.3, 0.3, 0.3, 1)
+                        -- end
+                        -- love.graphics.rectangle("fill", screen_x, screen_y, BS, BS)
                         num_rendered_tiles = num_rendered_tiles + 1
                     end
                 end
@@ -874,16 +910,16 @@ function World:draw(scroll)
         _G.debug_info["chunks"] = string.format("%d,%d||%d,%d", min_cx, min_cy, max_cx, max_cy)
     end
 
-    -- render the entities
-    if config.cb.entities then
-        bench:start("entities", Color.CYAN)
-        num_rendered_entities, num_updated_entities = systems.render.process(self)
-        bench:finish("entities")
-    end
-
     -- finish block rendering segment
     if config.cb.blocks then
         bench:finish("blocks")
+    end
+
+    -- render the entities
+    if config.cb.entities then
+        bench:start("entities", Color.CYAN)
+        num_rendered_entities, num_updated_entities = systems.render(self)
+        bench:finish("entities")
     end
 
     -- debug info

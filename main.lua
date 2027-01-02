@@ -12,9 +12,9 @@ local commons = require("src.libs.commons")
 local fonts = require("src.fonts")
 local palettes = require("src.palettes")
 local menu = require("src.menu")
+local prof = require("src.libs.profiler")
 
 ---------------------------------------------------------------------
-
 _G.bench = Benchmarker:new(200)
 _G.debug_info = {}
 local sg = systems._singletons
@@ -28,46 +28,33 @@ engine.ecs.add(e,
     Vec2:new(0, 0),
     1.2)
 )
-engine.ecs.add(e, comp.Sprite:from_path("res/images/player_animations/dexter/run.png"))
+engine.ecs.add(e, comp.Sprite:from_name("dexter", "run"))
 engine.ecs.add(e, comp.Hitbox:new(52, 80))
 engine.ecs.add(e, comp.CameraAnchor:new(6))
 engine.ecs.add(e, comp.Controllable:new())
 engine.ecs.add(e, comp.Inventory:new({"torch", "supertorch", "anvil"}, {10, 10, 3}, true))
 world:attach_entity(e, 400, 400)
 
--- engine.ecs.create_entity(
---     0, 0,
---     comp.Transform:new(
---         Vec2:new(400, 400),
---         Vec2:new(0, 0),
---         1.2
---     ),
---     comp.Sprite:from_path("res/images/player_animations/dexter/run.png"),
---     comp.Hitbox:new(52, 80),  -- static hitbox
---     comp.CameraAnchor:new(6),  -- camera follows its position
---     comp.Controllable:new(),  -- can move using keyboard,
---     comp.Inventory:new({"torch", "supertorch", "anvil"}, {10, 10, 3}, true)  -- inventory to place blocks
--- )
-
 local current_menu = nil
+local start_time = nil
 
 ---------------------------------------------------------------------
 
 function love.load()
+    start_time = love.timer.getTime()
+    -- prof.start("li1")
+
     local deep_scale = 1
     _G.canvas = {
         main = love.graphics.newCanvas(love.graphics.getWidth(), love.graphics.getHeight()),  -- penultimate canvas before blitting onto main window
         deep = love.graphics.newCanvas(love.graphics.getWidth() / deep_scale, love.graphics.getHeight() / deep_scale),  -- canvas to be used with a depth field,
-        pre_lighting = love.graphics.newCanvas(love.graphics.getWidth(), love.graphics.getHeight()),  -- when this canvas gets blitted onto next canvas, indermediately: lighting happens
+        pre_lighting = love.graphics.newCanvas(love.graphics.getWidth(), love.graphics.getHeight()),  -- when this canvas gets blitted onto a canvas, indermediately: lighting happens
     }
     canvas.deep:setFilter("nearest")
 
     local icon = love.image.newImageData("res/images/visuals/windows_icon.png")
     love.window.setIcon(icon)
     love.window.setVSync(config.cb.vsync)
-
-    -- love.profiler = require("src.libs.profile")
-    -- love.profiler.start()
 
     palettes:send(shaders.palette, palettes.list[config.cm.palette_index])
 end
@@ -79,6 +66,10 @@ function love.update(dt)
     -- frame updates
     _G.debug_info = {}
     _G.dt = dt
+
+    -- if love.timer.getTime() - start_time >= 5 then
+    --     love.event.quit()
+    -- end
 
     -- profiling
     -- love.frame = love.frame + 1
@@ -92,12 +83,12 @@ function love.update(dt)
 
     world:update(dt, sg.scroll)
 
-    systems.singletons.process(imgui_area)
+    systems.singletons(imgui_area)
 
     -- other systems that don't just take world.processed_chunks as argument
     if config.cb.physics then
         bench:start("physics", Color.LIGHT_GRAY)
-        systems.physics.process(world)
+        systems.physics(world)
         bench:finish("physics", false)
     end
 
@@ -108,11 +99,11 @@ function love.update(dt)
 
     -- update the editing system
     if state.get(menu.state) == menu.state.NONE then
-        systems.editing.process(world)
+        systems.editing(world)
     end
 
     -- misc system updates
-    systems.controllable.process(world)
+    systems.controllable(world)
     systems.process_misc_update_systems(world)
 end
 
@@ -132,29 +123,31 @@ function love.draw()
     -- =================================================================
     love.graphics.push()
 
-    systems.camera.process(world)
+    systems.camera(world)
     world:draw(sg.scroll)
 
     -- render chunk border rectangles (visual)
     if config.cb.borders then
-        for _, chunk in ipairs(world.processed_chunks) do
+        for n = 1, #world.processed_chunks do
+            local chunk_x = world.processed_chunks[n].cx
+            local chunk_y = world.processed_chunks[n].cy
             love.graphics.setColor(Color.CYAN)
-            local blit_x = chunk.x * CW * BS
-            local blit_y = chunk.y * CH * BS
+            local blit_x = chunk_x * CW * BS
+            local blit_y = chunk_y * CH * BS
             love.graphics.rectangle("line", blit_x, blit_y, CW * BS, CH * BS)
             love.graphics.setFont(fonts.orbitron[20])
-            love.graphics.print(chunk.x .. ", " .. chunk.y, blit_x + CW * BS / 2, blit_y + CH * BS / 2)
+            love.graphics.print(chunk_x .. ", " .. chunk_y, blit_x + CW * BS / 2, blit_y + CH * BS / 2)
         end
     end
-    love.graphics.setCanvas(canvas.deep)
-    love.graphics.setColor(Color.WHITE)
 
-    systems.late_rects.process()
+    systems.late_rects()
 
-    love.graphics.pop()
     -- =================================================================
     -- 2D CAMERA ENDED!
     -- =================================================================
+    love.graphics.setCanvas(canvas.deep)
+    love.graphics.setColor(Color.WHITE)
+    love.graphics.pop()
     systems.process_misc_draw_systems(world.processed_chunks)
 
     -- =================================================================
@@ -171,6 +164,7 @@ function love.draw()
         love.graphics.setShader(shader)
         world:prepare_lighting_shader(sg.scroll)  -- sends data to shader including: light texture, offsets
     end
+    -- if lighting is off, pre lighting goes onto main canvas without any lighting shader
     love.graphics.setCanvas(canvas.main)
     love.graphics.draw(canvas.pre_lighting, 0, 0)
     love.graphics.setCanvas(nil)
@@ -185,10 +179,9 @@ function love.draw()
     else
         shader = config.cb.lighting and shaders.lighting or nil
     end
+    
     love.graphics.setShader(shader)
-    -- bench:start("palette", Color.PINK)
     love.graphics.draw(canvas.main, 0, 0)
-    -- bench:finish("palette")
     love.graphics.setShader(nil)
 
     -- =================================================================
@@ -208,8 +201,8 @@ function love.draw()
     -- =================================================================
     love.graphics.setCanvas(nil)
     bench:draw()
-    systems.imgui.process(imgui_area)
-    systems.inventory_ui.process(world)
+    systems.imgui(imgui_area)
+    systems.inventory_ui(world)
 
     if sg.keys["escape"].clicked and not sg.keys["escape"].consumed then
         love.event.quit()
@@ -219,4 +212,11 @@ function love.draw()
     -- POSTCONDITIONS
     -- =================================================================
     assert(love.graphics.getCanvas() == nil, "the final blit must be onto the global canvas")
+end
+
+
+function love.quit()
+    if prof.is_running() then
+        prof.stop("out/profile.folded")
+    end
 end
