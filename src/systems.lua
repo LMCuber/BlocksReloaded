@@ -1,3 +1,20 @@
+--[[
+Optimization tips:
+    - Use flat structures and don't do mindless heap allocations
+       everywhere:
+        1. Passing created tables as arguments in hot loops
+        2. Returning created tables in hot loops
+        3. Doing `table = {}` (causes heap allocation!)
+    - Be smart about collisions and what you even need to check.
+    - Be careful for expensive functions in hot loops that don't seem expensive
+        (e. g. getDimensions, setColor are sneaky ones)
+    - Be wary of texture pooling (draw all A draw all B instead of interleaving)
+    - Generally cache more data instead of computing it on the spot.
+    - Use local function calls (alias global functions) and constants
+    - Don't use long function call chains. This is bad for
+        scattered bytecode and cache and shit. Just keep everything simple
+]]
+
 ---@diagnostic disable: need-check-nil
 local engine = require("src.libs.engine")
 local ecs = engine.ecs
@@ -290,19 +307,10 @@ function systems.renderStats(world)
 end
 
 function systems.physics(world)
-    local function _depr_check_collision(x1, y1, h1, x2, y2, h2)
-        return (x1 + h1.w / 2 > x2 - h2.w / 2 and x2 + h2.w / 2 > x1 - h1.w / 2)
-            and (y1 + h1.h / 2 > y2 - h2.h / 2 and y2 + h2.h / 2 > y1 - h1.h / 2)
-    end
-
-    local function check_collision()
-        
-    end
-
-    ---
-
     local chunks = world.processed_chunks
     local bh = blocks.HITBOX
+
+    local aptt = world.abs_pos_to_tile
 
     for c = 1, #chunks do
         local ents = chunks[c].ents
@@ -332,7 +340,7 @@ function systems.physics(world)
             local max_tx = math.ceil((tr.pos.x + hitbox.w / 2) / BS) - 1
 
             for tx = min_tx, max_tx do
-                local tile_id = world:abs_pos_to_tile(tx, ty)
+                local tile_id = aptt(world, tx, ty)
                 local name = blocks.name[tile_id]
 
                 if name and nbwand(name, BF.WALKABLE) then
@@ -363,7 +371,7 @@ function systems.physics(world)
             local max_ty = math.ceil((tr.pos.y + hitbox.h / 2) / BS) - 1
 
             for ty = min_ty, max_ty do
-                local tile_id = world:abs_pos_to_tile(tx, ty)
+                local tile_id = aptt(world, tx, ty)
                 local name = blocks.name[tile_id]
 
                 if name and nbwand(name, BF.WALKABLE) then
